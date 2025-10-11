@@ -8,7 +8,11 @@ use crate::{
     action::Action,
     config::Config,
     types::{JobInfo, JobStatus, Mode},
-    ui::{pseudo_terminal::PseudoTerminal, throbber::Throbber, util::rounded_border_set},
+    ui::{
+        pseudo_terminal::{Cursor, PseudoTerminal},
+        throbber::Throbber,
+        util::rounded_border_set,
+    },
 };
 
 pub struct JobView {
@@ -294,7 +298,70 @@ impl JobView {
             let jobs_ordered = self.get_jobs_ordered();
             if let Some(job) = jobs_ordered.get(selected_idx) {
                 if let Some(screen) = &job.current_screen {
-                    let pseudo_term = PseudoTerminal::new(screen);
+                    let (terminal_style, cursor_style, cursor_visible) = match job.status {
+                        JobStatus::Running => (
+                            self.config.get_style_or(
+                                Mode::Jobs,
+                                "running_terminal",
+                                Style::default().bg(Color::Black),
+                            ),
+                            self.config.get_style_or(
+                                Mode::Jobs,
+                                "running_cursor",
+                                Style::default()
+                                    .bg(Color::Green)
+                                    .add_modifier(Modifier::RAPID_BLINK),
+                            ),
+                            true,
+                        ),
+                        JobStatus::Completed => (
+                            self.config.get_style_or(
+                                Mode::Jobs,
+                                "completed_terminal",
+                                Style::default().bg(Color::Black).fg(Color::Gray),
+                            ),
+                            self.config.get_style_or(
+                                Mode::Jobs,
+                                "completed_cursor",
+                                Style::default().bg(Color::Gray),
+                            ),
+                            false,
+                        ),
+                        JobStatus::Failed => (
+                            self.config.get_style_or(
+                                Mode::Jobs,
+                                "failed_terminal",
+                                Style::default().bg(Color::Black),
+                            ),
+                            self.config.get_style_or(
+                                Mode::Jobs,
+                                "failed_cursor",
+                                Style::default().bg(Color::Red),
+                            ),
+                            false,
+                        ),
+                        JobStatus::Cancelled => (
+                            self.config.get_style_or(
+                                Mode::Jobs,
+                                "cancelled_terminal",
+                                Style::default().bg(Color::Black),
+                            ),
+                            self.config.get_style_or(
+                                Mode::Jobs,
+                                "cancelled_cursor",
+                                Style::default().bg(Color::Yellow),
+                            ),
+                            false,
+                        ),
+                    };
+
+                    let pseudo_term = PseudoTerminal::new(screen).style(terminal_style).cursor(
+                        Cursor::default()
+                            .symbol("█")
+                            .style(cursor_style)
+                            .overlay_style(Style::default().add_modifier(Modifier::REVERSED))
+                            .visibility(cursor_visible),
+                    );
                     frame.render_widget(pseudo_term, inner_area);
                 } else if !job.output.is_empty() {
                     let para = Paragraph::new(job.output.as_str())

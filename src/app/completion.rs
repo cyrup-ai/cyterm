@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use crate::types::Completions;
 
@@ -94,6 +96,30 @@ impl BasicCompletionProvider {
     /// Add a custom keyword to the completion provider
     pub fn add_keyword(&mut self, keyword: String) {
         self.keywords.insert(keyword);
+    }
+
+    /// Remove a command from the completion provider
+    pub fn remove_command(&mut self, command: &str) -> bool {
+        self.commands.remove(command)
+    }
+
+    /// Remove a keyword from the completion provider
+    pub fn remove_keyword(&mut self, keyword: &str) -> bool {
+        self.keywords.remove(keyword)
+    }
+
+    /// Get all active commands (sorted)
+    pub fn list_commands(&self) -> Vec<String> {
+        let mut cmds: Vec<String> = self.commands.iter().cloned().collect();
+        cmds.sort_unstable();
+        cmds
+    }
+
+    /// Get all active keywords (sorted)
+    pub fn list_keywords(&self) -> Vec<String> {
+        let mut kws: Vec<String> = self.keywords.iter().cloned().collect();
+        kws.sort_unstable();
+        kws
     }
 
     /// Create provider from a profile name
@@ -428,5 +454,22 @@ impl CompletionProvider for CompositeCompletionProvider {
             items: all_candidates,
             selected: 0,
         }
+    }
+}
+
+/// Wrapper for Rc<RefCell<BasicCompletionProvider>> that implements CompletionProvider
+pub struct SharedCompletionProvider {
+    inner: Rc<RefCell<BasicCompletionProvider>>,
+}
+
+impl SharedCompletionProvider {
+    pub fn new(provider: Rc<RefCell<BasicCompletionProvider>>) -> Self {
+        Self { inner: provider }
+    }
+}
+
+impl CompletionProvider for SharedCompletionProvider {
+    fn generate_completions(&self, input: &str) -> Completions {
+        self.inner.borrow().generate_completions(input)
     }
 }

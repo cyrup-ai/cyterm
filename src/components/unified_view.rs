@@ -7,7 +7,11 @@ use crate::{
     action::Action,
     config::Config,
     types::{HistoryEntry, Mode},
-    ui::{pseudo_terminal::PseudoTerminal, throbber::Throbber, util::rounded_border_set},
+    ui::{
+        pseudo_terminal::{Cursor, PseudoTerminal},
+        throbber::Throbber,
+        util::rounded_border_set,
+    },
 };
 
 pub struct UnifiedView {
@@ -214,7 +218,32 @@ impl Component for UnifiedView {
                             )
                             .style(Style::default().bg(ratatui::style::Color::Rgb(36, 38, 50)));
 
-                        let pseudo_term = PseudoTerminal::new(screen).block(output_block);
+                        let terminal_style = self.config.get_style_or(
+                            Mode::Command,
+                            "terminal_output",
+                            Style::default().bg(Color::Rgb(36, 38, 50)),
+                        );
+
+                        let cursor_style = self.config.get_style_or(
+                            Mode::Command,
+                            "terminal_cursor",
+                            Style::default()
+                                .bg(Color::Green)
+                                .add_modifier(Modifier::RAPID_BLINK),
+                        );
+
+                        let pseudo_term = PseudoTerminal::new(screen)
+                            .block(output_block)
+                            .style(terminal_style)
+                            .cursor(
+                                Cursor::default()
+                                    .symbol("▋")
+                                    .style(cursor_style)
+                                    .overlay_style(
+                                        Style::default().add_modifier(Modifier::REVERSED),
+                                    )
+                                    .visibility(true),
+                            );
                         frame.render_widget(pseudo_term, output_rect);
                         current_y += output_height as u16 + 1;
                     }

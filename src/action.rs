@@ -62,4 +62,11 @@ pub enum Action {
     Clear,
     ToggleHelp,
     ToggleFps,
+
+    // Completion Manager
+    ToggleCompletionManager,
+
+    // Job cancellation
+    CancelSelectedJob, // Cancel currently selected job in Jobs view
+    CancelAllJobs,     // Cancel all running jobs
 }

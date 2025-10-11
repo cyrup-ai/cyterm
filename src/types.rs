@@ -133,11 +133,14 @@ impl JobInfo {
 //═══════════════════════════════════════════════════════════════════════════
 
 /// History entry for the REPL view
+#[derive(Debug, Serialize, Deserialize)]
 pub struct HistoryEntry {
     pub command: String,
     pub output: String,
     pub status: String,
+    #[serde(skip)]
     pub highlighted_output: Option<Vec<Vec<(Style, String)>>>,
+    #[serde(skip)]
     pub screen: Option<Screen>,
 }
 

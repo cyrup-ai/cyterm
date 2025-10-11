@@ -71,18 +71,6 @@ impl Cursor {
         self.show = show;
         self
     }
-
-    /// Show the cursor (default)
-    #[inline]
-    pub fn show(&mut self) {
-        self.show = true;
-    }
-
-    /// Hide the cursor
-    #[inline]
-    pub fn hide(&mut self) {
-        self.show = false;
-    }
 }
 
 impl Default for Cursor {
@@ -161,6 +149,20 @@ fn handle_render<S: Screen>(term: &PseudoTerminal<S>, area: Rect, buf: &mut Buff
     let area_cols = area.width + area.x;
     let area_rows = area.height + area.y;
     let screen = term.screen();
+
+    // Apply base style to entire area if provided
+    if let Some(base_style) = term.style {
+        for row in 0..rows {
+            for col in 0..cols {
+                let buf_col = col + col_start;
+                let buf_row = row + row_start;
+                if buf_row < area_rows && buf_col < area_cols {
+                    // Apply base style - vt100 cell styles will override
+                    buf[(buf_col, buf_row)].set_style(base_style);
+                }
+            }
+        }
+    }
 
     // The [`Screen`] is made out of rows of cells
     for row in 0..rows {

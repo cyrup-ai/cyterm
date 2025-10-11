@@ -1,8 +1,5 @@
-use crate::types::{JobInfo, JobStatus};
+use crate::types::JobInfo;
 use bytes::Bytes;
-use portable_pty::CommandBuilder;
-use std::fs;
-use std::path::PathBuf;
 use std::{
     collections::{HashMap, VecDeque},
     io,
@@ -11,6 +8,7 @@ use std::{
 use tokio::sync::{mpsc, Mutex, RwLock};
 use tracing::{debug, error, info, warn};
 
+use crate::executor::session_config::SessionConfig;
 use crate::executor::terminal::{TermSize, Terminal as CyTerminal};
 use crate::message::CommandOutput;
 
@@ -83,15 +81,15 @@ impl JobRunner {
     /// for each command, sessions persist and maintain state (cwd, env, etc).
     ///
     /// # Arguments
-    /// * `name` - Human-readable name for the session (e.g., "default", "project-x")
+    /// * `config` - SessionConfig with full configuration (cwd, env, umask, etc.)
     ///
     /// # Returns
     /// * `Ok(session_id)` - Unique identifier for the session
     /// * `Err(io::Error)` - If terminal initialization fails
     ///
     /// # Session Lifecycle
-    /// 1. Creates CyTerminal with default size
-    /// 2. Spawns shell process (bash/zsh/fish)
+    /// 1. Creates CyTerminal with configured size
+    /// 2. Spawns shell process with full CommandBuilder configuration
     /// 3. Stores terminal in active_terminals map
     /// 4. Starts continuous monitor loop
     /// 5. Returns session_id (shell keeps running)
@@ -106,28 +104,28 @@ impl JobRunner {
     ///
     /// # Example
     /// ```rust
-    /// let session_id = job_runner.create_session("default".to_string()).await?;
+    /// let config = SessionConfig::default();
+    /// let session_id = job_runner.create_session(config).await?;
     /// // Session now running, ready for commands
     /// // Shell at prompt, waiting for input
     /// ```
-    pub async fn create_session(&self, name: String) -> Result<String, io::Error> {
+    pub async fn create_session(&self, config: SessionConfig) -> Result<String, io::Error> {
         // Generate unique session ID using UUID
         let session_id = format!("session_{}", uuid::Uuid::new_v4());
-        info!("Creating persistent session: {} (ID: {})", name, session_id);
+        info!(
+            "Creating persistent session: {} (ID: {})",
+            config.name, session_id
+        );
 
-        // Create terminal with default size
-        // This creates the vt100 parser but doesn't spawn the PTY yet
-        let terminal_size = TermSize { cols: 80, rows: 24 };
+        // Create terminal with configured size
+        let terminal_size = TermSize {
+            cols: config.terminal_size.0,
+            rows: config.terminal_size.1,
+        };
         let mut terminal = CyTerminal::new(terminal_size);
 
-        // Create command builder for default shell
-        // This will use the user's default shell (from SHELL env var or /bin/sh)
-        let cwd = std::env::current_dir().unwrap_or_else(|_| {
-            warn!("Could not determine current directory, using /tmp");
-            std::path::PathBuf::from("/tmp")
-        });
-        let mut cmd = CommandBuilder::new_default_prog();
-        cmd.cwd(cwd);
+        // Build command from configuration (uses full builder API!)
+        let cmd = config.to_command_builder();
 
         // Initialize terminal - this spawns the shell process and PTY
         // After this, the shell is running and waiting at the prompt
@@ -139,7 +137,10 @@ impl JobRunner {
             io::Error::new(io::ErrorKind::Other, e.to_string())
         })?;
 
-        debug!("Session {} terminal initialized, shell running", session_id);
+        debug!(
+            "Session {} terminal initialized with full config",
+            session_id
+        );
 
         // Store in active terminals map
         // This allows other code to send commands to this session
@@ -393,246 +394,38 @@ impl JobRunner {
         Ok(job_id)
     }
 
-    /// Run a command as a background job, logging output to a file.
-    pub async fn run_command(&self, command: String, terminal_size: TermSize) -> String {
-        let job_info = JobInfo::new(command.clone());
-        let job_id = job_info.id.clone();
-        info!("(JobRunner) Starting job: {} (job_id: {})", command, job_id);
+    /// Resize the terminal for a specific session
+    ///
+    /// Updates the PTY size for the given session. This should be called when
+    /// the terminal window is resized to ensure proper text wrapping and display.
+    ///
+    /// # Arguments
+    /// * `session_id` - ID of the session to resize
+    /// * `rows` - New number of rows
+    /// * `cols` - New number of columns
+    ///
+    /// # Returns
+    /// * `Ok(())` if resize succeeded
+    /// * `Err(io::Error)` if session doesn't exist or resize failed
+    pub async fn resize_session(
+        &self,
+        session_id: &str,
+        rows: u16,
+        cols: u16,
+    ) -> Result<(), io::Error> {
+        let mut terminals = self.active_terminals.lock().await;
 
-        // --- Log File Setup ---
-        let log_dir = PathBuf::from("job_logs");
-        if let Err(e) = fs::create_dir_all(&log_dir) {
-            error!("Failed to create log directory '{:?}': {}", log_dir, e);
-            // Decide how to proceed - maybe continue without logging?
-            // For now, let's proceed but log the error.
+        if let Some(terminal) = terminals.get_mut(session_id) {
+            terminal
+                .set_size(rows, cols)
+                .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("Session {} not found", session_id),
+            ))
         }
-        let log_file_path = log_dir.join(format!("{}.log", job_id));
-        info!(
-            "(JobRunner) Logging job {} output to: {:?}",
-            job_id, log_file_path
-        );
-        // --- End Log File Setup ---
-
-        // Create command builder for the shell
-        let cwd = std::env::current_dir().unwrap_or_default();
-        let mut cmd = CommandBuilder::new_default_prog();
-        cmd.cwd(cwd);
-
-        // Create a new virtual terminal for this job
-        let mut terminal = CyTerminal::new(terminal_size);
-
-        // Clone needed values for the task
-        let job_tx = self.job_tx.clone();
-        let jobs_arc = self.jobs.clone();
-        let job_order_arc = self.job_order.clone(); // Clone order Arc
-        let active_terminals = self.active_terminals.clone();
-        let job_id_clone = job_id.clone();
-
-        // Add job to list and enforce history limit
-        {
-            let mut jobs_map = jobs_arc.write().await;
-            let mut order_queue = job_order_arc.write().await;
-
-            // Add to order queue
-            order_queue.push_back(job_id.clone());
-
-            // Enforce history limit
-            while order_queue.len() > MAX_JOB_HISTORY {
-                if let Some(oldest_id) = order_queue.pop_front() {
-                    jobs_map.remove(&oldest_id); // Remove from map
-                    debug!("Removed job {} from history due to limit.", oldest_id);
-                } else {
-                    break; // Should not happen if len > 0
-                }
-            }
-
-            // Insert the new job into the map
-            jobs_map.insert(job_id.clone(), job_info.clone());
-        }
-
-        // Store the terminal in active terminals
-        {
-            let mut terminals = active_terminals.lock().await;
-            terminals.insert(job_id.clone(), terminal.clone());
-        }
-
-        // Notify that job has started
-        if let Err(e) = job_tx.send(JobEvent::Started(job_info)) {
-            error!("Failed to send job started event: {}", e);
-        }
-
-        // --- OSC 133 Shell Integration ---
-        // Commands are wrapped with OSC markers for completion detection.
-        // The shell remains alive after execution, allowing session reuse.
-        //
-        // Sequence:
-        //   OSC_CMD_START (133;B)  - Mark command text begins
-        //   [command + newline]     - Actual command to execute
-        //   OSC_CMD_EXECUTE (133;C) - Mark execution begins
-        //
-        // The shell will emit OSC_CMD_COMPLETE (133;D;[exit_code]) when done,
-        // which we detect via terminal.detect_completion_marker() in the monitor loop.
-        //
-        // No 'exit' command is sent - sessions persist until explicitly closed.
-        let command_to_send = format!(
-            "{}{}\n{}",
-            OSC_CMD_START,   // \x1b]133;B\x07
-            command,         // User's command (e.g., "ls -la")
-            OSC_CMD_EXECUTE  // \x1b]133;C\x07
-        );
-
-        // Spawn a task to monitor the terminal output
-        tokio::spawn(async move {
-            debug!("(Monitor:{}) Spawning task", job_id_clone);
-
-            if let Err(e) = terminal.init(cmd).await {
-                error!(
-                    "(Monitor:{}) Failed to initialize terminal: {}",
-                    job_id_clone, e
-                );
-                // ... cleanup on init fail ...
-                return;
-            } // Ensure blocks are closed
-            debug!("(Monitor:{}) Terminal initialized", job_id_clone);
-
-            // Send the OSC-wrapped command to the shell
-            if let Err(e) = terminal.send_input(Bytes::from(command_to_send)).await {
-                error!(
-                    "(Monitor:{}) Failed to send command to PTY: {}",
-                    job_id_clone, e
-                );
-                // ... cleanup ...
-                return;
-            }
-            debug!(
-                "(Monitor:{}) OSC-wrapped command sent to PTY, session will remain alive",
-                job_id_clone
-            );
-
-            // Track the last seen marker to prevent duplicate completion events
-            // Format: "position:exit_code" for uniqueness
-            let mut last_completion_marker: Option<(String, i32)> = None;
-
-            loop {
-                // Ensure loop is correctly opened
-                debug!(
-                    "(Monitor:{}) Polling terminal for markers and PTY status",
-                    job_id_clone
-                );
-
-                tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-
-                let screen_option = terminal.screen();
-
-                if screen_option.is_some() {
-                    if let Err(e) = job_tx.send(JobEvent::Output {
-                        id: job_id_clone.clone(),
-                        screen: screen_option.clone(),
-                    }) {
-                        error!(
-                            "(Monitor:{}) Failed to send job output event: {}",
-                            job_id_clone, e
-                        );
-                    } // Ensure blocks are closed
-                } else {
-                    debug!("(Monitor:{}) Screen was None (poisoned?)", job_id_clone);
-                } // Ensure blocks are closed
-
-                // --- OSC 133 Marker Detection ---
-                // Check for completion marker BEFORE checking PTY closure
-                // This allows sessions to stay alive after command completion
-
-                if let Some(exit_code) = terminal.detect_completion_marker() {
-                    // Get screen contents for fingerprinting
-                    let screen = terminal.screen();
-                    let contents = screen.as_ref().map(|s| s.contents()).unwrap_or_default();
-
-                    // Create unique marker fingerprint to prevent duplicate events
-                    let current_marker = Self::marker_fingerprint(&contents, exit_code);
-
-                    // Only emit event if this is a NEW completion (different from last)
-                    if last_completion_marker.as_ref() != Some(&(current_marker.clone(), exit_code))
-                    {
-                        debug!(
-                            "(Monitor:{}) Command completed with exit code: {}",
-                            job_id_clone, exit_code
-                        );
-
-                        // Update tracked marker
-                        last_completion_marker = Some((current_marker, exit_code));
-
-                        let success = exit_code == 0;
-
-                        // Update job status
-                        {
-                            let mut jobs_map = jobs_arc.write().await;
-                            if let Some(job) = jobs_map.get_mut(&job_id_clone) {
-                                job.complete(success);
-                            }
-                        }
-
-                        // Emit completion event
-                        if let Err(e) = job_tx.send(JobEvent::Completed {
-                            id: job_id_clone.clone(),
-                            success,
-                        }) {
-                            error!("Failed to send job completion event: {}", e);
-                        }
-
-                        debug!(
-                            "(Monitor:{}) Command finished, session remains active",
-                            job_id_clone
-                        );
-
-                        // CRITICAL: Do NOT remove from active_terminals
-                        // CRITICAL: Do NOT break loop
-                        // The shell session stays alive for future commands
-                    }
-                }
-
-                // --- PTY Closure Fallback (Exceptional) ---
-                // PTY should NOT close during normal operation (no 'exit' command sent).
-                // This only triggers if:
-                //   - Shell crashes or panics
-                //   - User manually types 'exit' in the shell
-                //   - Process killed externally (SIGKILL)
-                //   - System OOM killer terminates process
-                if terminal.is_pty_closed() {
-                    warn!(
-                        "(Monitor:{}) PTY closed unexpectedly - shell may have crashed",
-                        job_id_clone
-                    );
-
-                    // Cleanup: remove terminal from active map
-                    let mut terminals = active_terminals.lock().await;
-                    terminals.remove(&job_id_clone);
-
-                    // Exit monitor loop
-                    break;
-                }
-
-                // Check if job was cancelled externally
-                let is_running = {
-                    let jobs_guard = jobs_arc.read().await;
-                    jobs_guard
-                        .get(&job_id_clone)
-                        .map_or(false, |job| job.status.is_running())
-                }; // Added semicolon
-
-                if !is_running {
-                    debug!(
-                        "(Monitor:{}) Job marked not running externally",
-                        job_id_clone
-                    );
-                    // ... cleanup ...
-                    break;
-                } // Ensure blocks are closed
-            } // Ensure loop is closed
-            debug!("(Monitor:{}) Task finished.", job_id_clone);
-        }); // Ensure tokio::spawn is closed
-            // Ensure run_command function is closed
-        info!("(JobRunner) Returning job_id: {}", job_id);
-        job_id
     }
 
     /// Cancel a running job by its ID.

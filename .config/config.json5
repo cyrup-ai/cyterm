@@ -16,6 +16,7 @@
       "<Esc>": "JobsMode",
       "<?>": "Help",
       "<Ctrl-l>": "ClearScreen",
+      "<Ctrl-m>": "ToggleCompletionManager",
       "<Enter>": "ExecuteCommand",
       "<Up>": "HistoryPrev",
       "<Down>": "HistoryNext",
@@ -31,11 +32,14 @@
       "<Esc>": "CommandMode",
       "<?>": "Help",
       "<Ctrl-l>": "ClearScreen",
+      "<Ctrl-m>": "ToggleCompletionManager",
       "<Up>": "JobPrev",
       "<Down>": "JobNext",
       "<Ctrl-Up>": "ScrollUp",
       "<Ctrl-Down>": "ScrollDown",
       "<Ctrl-t>": "ToggleView",
+      "<x>": "CancelSelectedJob",
+      "<X>": "CancelAllJobs",
       "<F1>": "Help",
       "<F5>": "Render"
     }
@@ -61,7 +65,9 @@
       "option_fg": "cyan",
       "string_fg": "yellow",
       "input_bg": "black",
-      "cursor_bg": "white"
+      "cursor_bg": "white",
+      "terminal_output": "white on black",
+      "terminal_cursor": "black on green bold"
     },
     "Jobs": {
       "normal": "white",
@@ -72,7 +78,15 @@
       "job_running_fg": "yellow",
       "job_completed_fg": "green",
       "job_failed_fg": "red bold",
-      "job_cancelled_fg": "gray"
+      "job_cancelled_fg": "gray",
+      "running_terminal": "white on black",
+      "running_cursor": "black on green bold",
+      "completed_terminal": "gray on black",
+      "completed_cursor": "black on gray",
+      "failed_terminal": "red on black",
+      "failed_cursor": "black on red",
+      "cancelled_terminal": "yellow on black",
+      "cancelled_cursor": "black on yellow"
     }
   },
   "completion": {

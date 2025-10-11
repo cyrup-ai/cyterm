@@ -1,12 +1,10 @@
 use crate::action::Action;
+use crate::components::completion_manager::CompletionManager;
 use crate::components::Component;
-use crate::config::Config;
+use crate::config::{get_config_dir, Config};
+use crate::executor::SessionConfig;
 use std::{
-    collections::HashMap,
-    fs,
-    io::{Read, Write},
-    path::PathBuf,
-    time::Instant,
+    cell::RefCell, collections::HashMap, fs, io::Read, path::PathBuf, rc::Rc, time::Instant,
 };
 
 pub mod commands;
@@ -19,7 +17,7 @@ use commands::{process_slash_command, CommandResult};
 // Import completion provider types
 use completion::{
     BasicCompletionProvider, CompletionProvider, CompositeCompletionProvider,
-    FileSystemCompletionProvider,
+    FileSystemCompletionProvider, SharedCompletionProvider,
 };
 
 /// Main application state
@@ -42,6 +40,9 @@ pub struct App {
     // Completion system
     completion_provider: Box<dyn CompletionProvider>,
     current_completions: Completions,
+
+    /// Direct access to command provider for runtime modifications
+    command_provider: Rc<RefCell<BasicCompletionProvider>>,
 
     // App-level state (not UI state)
     pub command_history: CommandHistory,
@@ -91,30 +92,41 @@ impl App {
         // Setup composite completion provider
         let mut composite_provider = CompositeCompletionProvider::new();
 
-        // Add command completion based on configured profile
+        // Create command provider
         let mut command_provider = if config.completion.profile == "custom"
             && !config.completion.custom_commands.is_empty()
         {
-            // Use complete custom command set
             BasicCompletionProvider::new(config.completion.custom_commands.clone())
         } else {
-            // Use named profile (default, minimal, docker, git, rust, python)
             BasicCompletionProvider::from_profile(&config.completion.profile)
         };
 
-        // Add additional commands from config
+        // Add configured commands/keywords
         for cmd in &config.completion.additional_commands {
             command_provider.add_command(cmd.clone());
         }
-
-        // Add additional keywords from config
         for kw in &config.completion.additional_keywords {
             command_provider.add_keyword(kw.clone());
         }
 
-        composite_provider.add_provider(Box::new(command_provider));
+        // Wrap in Rc<RefCell> for shared mutable access
+        let command_provider_shared = Rc::new(RefCell::new(command_provider));
 
-        // Add file system completion with optional custom base path
+        // Initialize CompletionManager with mutable provider access
+        components.insert(
+            "completion_manager".to_string(),
+            Box::new(CompletionManager::new(
+                command_provider_shared.clone(),
+                config.completion.additional_commands.clone(),
+                config.completion.additional_keywords.clone(),
+            )),
+        );
+
+        // Add to composite via wrapper
+        let wrapper = SharedCompletionProvider::new(command_provider_shared.clone());
+        composite_provider.add_provider(Box::new(wrapper));
+
+        // Add file system provider
         let file_provider = if let Some(base_path) = &config.completion.filesystem_base_path {
             FileSystemCompletionProvider::new(std::path::PathBuf::from(base_path))
         } else {
@@ -134,6 +146,7 @@ impl App {
             session_id: None,
             completion_provider: Box::new(composite_provider),
             current_completions: Completions::default(),
+            command_provider: command_provider_shared,
             command_history: CommandHistory::new(Self::MAX_COMMAND_HISTORY),
             show_unified_view: true,
             last_frame_time: Instant::now(),
@@ -156,6 +169,12 @@ impl App {
             .ok_or_else(|| color_eyre::eyre::eyre!("Could not locate home directory"))?;
         path.push(".cyrun_history");
         Ok(path)
+    }
+
+    /// Get the session state file path
+    fn session_state_path() -> color_eyre::Result<PathBuf> {
+        let config_dir = get_config_dir();
+        Ok(config_dir.join("session.json"))
     }
 
     /// Load command history from file
@@ -213,13 +232,50 @@ impl App {
 
     /// Save command history to file
     pub fn save_history(&self) -> color_eyre::Result<()> {
+        use crate::executor::session_config::atomic_write;
+
         let path = Self::history_file_path()?;
-        let mut file = fs::File::create(path)?;
 
-        // Join commands with newlines and write to file
+        // Join commands with newlines and write atomically
         let history_str = self.command_history.items.join("\n");
-        file.write_all(history_str.as_bytes())?;
+        atomic_write(path, history_str.as_bytes())?;
 
+        Ok(())
+    }
+
+    /// Save current session state (config + history) to disk
+    pub fn save_session_state(&self) -> color_eyre::Result<()> {
+        use crate::components::unified_view::UnifiedView;
+        use crate::executor::session_config::SessionState;
+
+        let history = if let Some(unified) = self.get_component::<UnifiedView>("unified_view") {
+            unified.entries.clone()
+        } else {
+            Vec::new()
+        };
+
+        // Limit to last 1000 entries to prevent unbounded growth
+        let history = if history.len() > 1000 {
+            history[history.len() - 1000..].to_vec()
+        } else {
+            history
+        };
+
+        let config = SessionConfig::default();
+        let session_id = self
+            .session_id
+            .clone()
+            .unwrap_or_else(|| "default".to_string());
+
+        let state = SessionState {
+            config,
+            history,
+            session_id,
+            last_updated: std::time::SystemTime::now(),
+        };
+
+        let path = Self::session_state_path()?;
+        state.save_to_file(path)?;
         Ok(())
     }
 
@@ -238,24 +294,34 @@ impl App {
 
         // Handle slash commands and colon shortcuts
         if command.starts_with('/') || command.starts_with(':') {
-            // Get mutable access to unified view entries for slash command processing
-            let mut entries_temp =
-                if let Some(unified) = self.get_component_mut::<UnifiedView>("unified_view") {
-                    std::mem::take(&mut unified.entries)
-                } else {
-                    Vec::new()
-                };
-
-            let result =
-                process_slash_command(&command, &mut entries_temp, &mut self.command_history.items);
-
-            // Put entries back
-            if let Some(unified) = self.get_component_mut::<UnifiedView>("unified_view") {
-                unified.entries = entries_temp;
-            }
+            let result = process_slash_command(&command, self);
 
             match result {
-                CommandResult::CommandHandled => {
+                CommandResult::CommandHandled { message, status } => {
+                    // Handle /clear specially
+                    if command.starts_with("/clear") || command.starts_with(":c") {
+                        self.command_history.items.clear();
+                        if let Some(unified) = self.get_component_mut::<UnifiedView>("unified_view")
+                        {
+                            unified.entries.clear();
+                        }
+                    }
+
+                    // Add entry if message exists
+                    if let Some(msg) = message {
+                        if let Some(unified) = self.get_component_mut::<UnifiedView>("unified_view")
+                        {
+                            unified.entries.push(HistoryEntry {
+                                command: command.clone(),
+                                output: msg,
+                                status: status.as_str().to_string(),
+                                highlighted_output: None,
+                                screen: None,
+                            });
+                        }
+                    }
+
+                    // Clear prompt
                     if let Some(prompt) = self.get_component_mut::<CommandPrompt>("command_prompt")
                     {
                         prompt.clear();
@@ -351,6 +417,11 @@ impl App {
                     "Failed".to_string()
                 };
             }
+        }
+
+        // Save session state after job completion
+        if let Err(e) = self.save_session_state() {
+            tracing::warn!("Failed to save session state: {}", e);
         }
     }
 
@@ -461,6 +532,54 @@ impl App {
             _ => None,
         };
 
+        // Handle job cancellation actions
+        let needs_cancellation =
+            matches!(&action, Action::CancelSelectedJob | Action::CancelAllJobs);
+
+        if needs_cancellation {
+            match &action {
+                Action::CancelSelectedJob => {
+                    // Get selected job ID from JobView
+                    if let Some(job_view) =
+                        self.get_component::<crate::components::job_view::JobView>("job_view")
+                    {
+                        if let Some(selected_idx) = job_view.selected_job_index {
+                            if let Some(job_id) = job_view.job_order.get(selected_idx) {
+                                let job_id = job_id.clone();
+
+                                // Only cancel if job_runner exists
+                                if let Some(job_runner) = &self.job_runner {
+                                    let job_runner = job_runner.clone();
+
+                                    tokio::spawn(async move {
+                                        if job_runner.cancel_job(&job_id).await {
+                                            tracing::info!("Cancelled job: {}", job_id);
+                                        } else {
+                                            tracing::warn!(
+                                                "Job {} not found or already finished",
+                                                job_id
+                                            );
+                                        }
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                Action::CancelAllJobs => {
+                    if let Some(job_runner) = &self.job_runner {
+                        let job_runner = job_runner.clone();
+
+                        tokio::spawn(async move {
+                            let count = job_runner.cancel_all_jobs().await;
+                            tracing::info!("Cancelled {} running jobs", count);
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+
         // Apply new input if needed
         if let Some(input) = new_input {
             if let Some(prompt) = self.get_component_mut::<CommandPrompt>("command_prompt") {
@@ -508,6 +627,17 @@ impl App {
 
         let area = frame.area();
 
+        // Check if completion manager is visible - it takes over full screen
+        if let Some(manager) =
+            self.get_component_mut::<completion_manager::CompletionManager>("completion_manager")
+        {
+            if manager.is_visible() {
+                manager.draw(frame, area)?;
+                return Ok(()); // Early return - manager has full control
+            }
+        }
+
+        // Normal UI rendering continues here...
         let layout = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -554,18 +684,43 @@ impl App {
         // Create TUI with configured rates
         let mut tui = Tui::new()?
             .tick_rate(self.tick_rate)
-            .frame_rate(self.frame_rate);
+            .frame_rate(self.frame_rate)
+            .mouse(true)
+            .paste(true);
 
         // Enter alternate screen and start event loop
         tui.enter()?;
 
         // Create JobRunner (moved from main.rs)
         let (job_runner, job_rx) = JobRunner::new();
-        let session_id = job_runner.create_session("default".to_string()).await?;
+
+        // Try to load previous session state
+        let session_state = {
+            use crate::executor::session_config::SessionState;
+            let path = Self::session_state_path()?;
+            SessionState::load_from_file(path)?
+        };
+
+        let session_config = session_state
+            .as_ref()
+            .map(|s| s.config.clone())
+            .unwrap_or_else(SessionConfig::default);
+
+        let session_id = job_runner.create_session(session_config.clone()).await?;
 
         self.job_runner = Some(job_runner.clone());
         self.job_rx = Some(job_rx);
         self.session_id = Some(session_id.clone());
+
+        // Restore history if session state was loaded
+        if let Some(state) = session_state {
+            use crate::components::unified_view;
+            if let Some(unified) =
+                self.get_component_mut::<unified_view::UnifiedView>("unified_view")
+            {
+                unified.entries = state.history;
+            }
+        }
 
         // Run initial command if provided
         if let Some(cmd) = self.initial_command.take() {
@@ -588,6 +743,10 @@ impl App {
 
             // 3. Check exit conditions
             if self.should_quit {
+                // Save session state before exiting
+                if let Err(e) = self.save_session_state() {
+                    tracing::warn!("Failed to save session state on shutdown: {}", e);
+                }
                 self.save_history()?;
                 break;
             }
@@ -637,8 +796,17 @@ impl App {
                 self.handle_key_event(key)?;
             }
             crate::tui::Event::Resize(w, h) => {
-                // Terminal resized (ratatui handles this automatically)
-                let _ = (w, h);
+                // Resize the active terminal session when window is resized
+                // Note: Event provides (cols, rows) but resize_session expects (rows, cols)
+                if let (Some(job_runner), Some(session_id)) = (&self.job_runner, &self.session_id) {
+                    let job_runner = job_runner.clone();
+                    let session_id = session_id.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = job_runner.resize_session(&session_id, h, w).await {
+                            tracing::warn!("Failed to resize terminal session: {}", e);
+                        }
+                    });
+                }
             }
             crate::tui::Event::FocusGained | crate::tui::Event::FocusLost => {
                 // Could be used for UI feedback
@@ -649,8 +817,21 @@ impl App {
                     self.handle_action(Action::InsertChar(c))?;
                 }
             }
-            crate::tui::Event::Mouse(_mouse) => {
-                // Handle mouse events (if enabled)
+            crate::tui::Event::Mouse(mouse) => {
+                use crossterm::event::MouseEventKind;
+
+                match mouse.kind {
+                    MouseEventKind::ScrollUp => {
+                        self.handle_action(Action::ScrollUp)?;
+                    }
+                    MouseEventKind::ScrollDown => {
+                        self.handle_action(Action::ScrollDown)?;
+                    }
+                    _ => {
+                        // Ignore other mouse events for now
+                        // Future: MouseEventKind::Down(MouseButton::Left) for click-to-select
+                    }
+                }
             }
             _ => {}
         }
@@ -661,69 +842,89 @@ impl App {
     fn handle_key_event(&mut self, key: crossterm::event::KeyEvent) -> color_eyre::Result<()> {
         use crossterm::event::{KeyCode, KeyModifiers};
 
-        let action = match key.code {
-            // Quit actions
-            KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                Some(Action::Quit)
-            }
-            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                Some(Action::Quit)
-            }
+        // First, try to look up action from config-driven keybindings
+        let current_mode = self.current_mode();
+        let config_action = self
+            .config
+            .keybindings
+            .get(&current_mode)
+            .and_then(|mode_bindings| mode_bindings.get(&vec![key]))
+            .cloned();
 
-            // Text input
-            KeyCode::Char('\n') => Some(Action::InsertNewline),
-            KeyCode::Char(c) => Some(Action::InsertChar(c)),
-
-            // Editing
-            KeyCode::Backspace => Some(Action::Backspace),
-            KeyCode::Delete => Some(Action::Delete),
-
-            // Cursor movement
-            KeyCode::Left => Some(Action::CursorLeft),
-            KeyCode::Right => Some(Action::CursorRight),
-            KeyCode::Up => {
-                if key.modifiers.contains(KeyModifiers::CONTROL) {
-                    Some(Action::ScrollUp)
-                } else {
-                    Some(Action::HistoryPrev)
+        let action = if let Some(action) = config_action {
+            // Config-driven keybinding found
+            Some(action)
+        } else {
+            // Fallback to hardcoded keybindings for backward compatibility
+            match key.code {
+                // Quit actions
+                KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    Some(Action::Quit)
                 }
-            }
-            KeyCode::Down => {
-                if key.modifiers.contains(KeyModifiers::CONTROL) {
-                    Some(Action::ScrollDown)
-                } else {
-                    Some(Action::HistoryNext)
+                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    Some(Action::Quit)
                 }
-            }
 
-            // Scrolling
-            KeyCode::PageUp => Some(Action::PageUp),
-            KeyCode::PageDown => Some(Action::PageDown),
-
-            // Tab handling
-            KeyCode::Tab => {
-                let is_completing =
-                    self.command_input().starts_with('/') || self.command_input().starts_with(':');
-
-                if is_completing && key.modifiers.contains(KeyModifiers::SHIFT) {
-                    Some(Action::CommandCompleteReverse) // Shift+Tab cycles backward
-                } else if is_completing {
-                    Some(Action::CommandComplete) // Tab cycles forward
-                } else {
-                    Some(Action::ToggleTab) // Not in completion mode
+                // Ctrl+M - Toggle Completion Manager
+                KeyCode::Char('m') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    Some(Action::ToggleCompletionManager)
                 }
-            }
 
-            // Enter/Return
-            KeyCode::Enter => {
-                if key.modifiers.contains(KeyModifiers::SHIFT) {
-                    Some(Action::InsertNewline)
-                } else {
-                    Some(Action::ExecuteCommand)
+                // Text input
+                KeyCode::Char('\n') => Some(Action::InsertNewline),
+                KeyCode::Char(c) => Some(Action::InsertChar(c)),
+
+                // Editing
+                KeyCode::Backspace => Some(Action::Backspace),
+                KeyCode::Delete => Some(Action::Delete),
+
+                // Cursor movement
+                KeyCode::Left => Some(Action::CursorLeft),
+                KeyCode::Right => Some(Action::CursorRight),
+                KeyCode::Up => {
+                    if key.modifiers.contains(KeyModifiers::CONTROL) {
+                        Some(Action::ScrollUp)
+                    } else {
+                        Some(Action::HistoryPrev)
+                    }
                 }
-            }
+                KeyCode::Down => {
+                    if key.modifiers.contains(KeyModifiers::CONTROL) {
+                        Some(Action::ScrollDown)
+                    } else {
+                        Some(Action::HistoryNext)
+                    }
+                }
 
-            _ => None,
+                // Scrolling
+                KeyCode::PageUp => Some(Action::PageUp),
+                KeyCode::PageDown => Some(Action::PageDown),
+
+                // Tab handling
+                KeyCode::Tab => {
+                    let is_completing = self.command_input().starts_with('/')
+                        || self.command_input().starts_with(':');
+
+                    if is_completing && key.modifiers.contains(KeyModifiers::SHIFT) {
+                        Some(Action::CommandCompleteReverse) // Shift+Tab cycles backward
+                    } else if is_completing {
+                        Some(Action::CommandComplete) // Tab cycles forward
+                    } else {
+                        Some(Action::ToggleTab) // Not in completion mode
+                    }
+                }
+
+                // Enter/Return
+                KeyCode::Enter => {
+                    if key.modifiers.contains(KeyModifiers::SHIFT) {
+                        Some(Action::InsertNewline)
+                    } else {
+                        Some(Action::ExecuteCommand)
+                    }
+                }
+
+                _ => None,
+            }
         };
 
         if let Some(action) = action {
@@ -777,5 +978,35 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// Add a command to completion at runtime
+    pub fn add_completion_command(&self, command: String) {
+        self.command_provider.borrow_mut().add_command(command);
+    }
+
+    /// Add a keyword to completion at runtime
+    pub fn add_completion_keyword(&self, keyword: String) {
+        self.command_provider.borrow_mut().add_keyword(keyword);
+    }
+
+    /// Remove a command from completion at runtime
+    pub fn remove_completion_command(&self, command: String) -> bool {
+        self.command_provider.borrow_mut().remove_command(&command)
+    }
+
+    /// Remove a keyword from completion at runtime
+    pub fn remove_completion_keyword(&self, keyword: String) -> bool {
+        self.command_provider.borrow_mut().remove_keyword(&keyword)
+    }
+
+    /// Get list of all active commands
+    pub fn list_completion_commands(&self) -> Vec<String> {
+        self.command_provider.borrow().list_commands()
+    }
+
+    /// Get list of all active keywords
+    pub fn list_completion_keywords(&self) -> Vec<String> {
+        self.command_provider.borrow().list_keywords()
     }
 }

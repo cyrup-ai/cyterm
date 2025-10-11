@@ -86,6 +86,7 @@ pub trait Component {
 
 // Module declarations
 pub mod command_prompt;
+pub mod completion_manager;
 pub mod fps;
 pub mod help_view;
 pub mod job_view;

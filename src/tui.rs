@@ -252,14 +252,6 @@ impl Tui {
         Ok(())
     }
 
-    /// Stop the event loop and wait for it to finish
-    pub async fn stop(&mut self) -> Result<()> {
-        self.cancellation_token.cancel();
-        // Give the task a moment to clean up
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        Ok(())
-    }
-
     /// Enter the alternate screen and setup the terminal
     ///
     /// This handles all the terminal initialization that was previously in main.rs:
@@ -287,12 +279,16 @@ impl Tui {
     /// Exit the alternate screen and restore the terminal
     ///
     /// This handles all the terminal cleanup that was previously in main.rs:
+    /// - Stop the event loop task
     /// - Show cursor
     /// - Disable mouse (if enabled)
     /// - Disable paste (if enabled)
     /// - Leave alternate screen
     /// - Disable raw mode
     pub fn exit(&mut self) -> Result<()> {
+        // Stop the event loop first (cancel background task)
+        self.cancellation_token.cancel();
+
         crossterm::execute!(stdout(), cursor::Show)?;
 
         if self.mouse {

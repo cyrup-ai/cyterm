@@ -257,12 +257,6 @@ impl Terminal {
             .map_err(|e| color_eyre::eyre::eyre!("Failed to send input: {}", e))
     }
 
-
-
-
-
-
-
     /// Update the terminal size
     pub fn set_size(&mut self, rows: u16, cols: u16) -> Result<()> {
         self.size = TermSize { rows, cols };
@@ -273,5 +267,3 @@ impl Terminal {
         Ok(())
     }
 }
-
-

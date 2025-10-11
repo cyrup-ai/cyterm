@@ -52,9 +52,13 @@ impl Component for HelpView {
             "Enter          - Execute command",
             "Shift+Enter    - Insert newline",
             "Ctrl+Up/Down   - Scroll output",
-            "Up/Down        - Command history",
+            "Up/Down        - Command history / Navigate jobs",
             "Tab            - Toggle view/Tab completion",
             "Ctrl+H         - Toggle help",
+            "",
+            "Jobs View:",
+            "x              - Cancel selected job",
+            "X (Shift+x)    - Cancel all running jobs",
         ];
 
         let paragraph = Paragraph::new(help_text.join("\n"))

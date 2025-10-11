@@ -263,11 +263,14 @@ fn parse_key_code_with_modifiers(
         "minus" => KeyCode::Char('-'),
         "tab" => KeyCode::Tab,
         c if c.len() == 1 => {
-            let mut c = c.chars().next().unwrap();
+            let mut ch = match c.chars().next() {
+                Some(ch) => ch,
+                None => return Err(format!("Unable to parse character from {raw}")),
+            };
             if modifiers.contains(KeyModifiers::SHIFT) {
-                c = c.to_ascii_uppercase();
+                ch = ch.to_ascii_uppercase();
             }
-            KeyCode::Char(c)
+            KeyCode::Char(ch)
         }
         _ => return Err(format!("Unable to parse {raw}")),
     };

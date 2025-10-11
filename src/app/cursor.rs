@@ -1,11 +1,11 @@
-/// Functions for cursor movement and text editing
+/// Text editor with cursor position tracking and editing operations
 #[derive(Clone)]
-pub struct CursorEditor {
+pub struct TextEditor {
     pub position: usize,
     pub text: String,
 }
 
-impl CursorEditor {
+impl TextEditor {
     pub fn new() -> Self {
         Self {
             position: 0,

@@ -174,7 +174,12 @@ impl CommandHistory {
     /// Add a command to history
     pub fn add(&mut self, command: String) {
         // Check if the command is already in history (to avoid duplicates)
-        if self.items.is_empty() || self.items.last().unwrap() != &command {
+        let should_add = match self.items.last() {
+            None => true,
+            Some(last) => last != &command,
+        };
+
+        if should_add {
             // If we're at capacity, remove the oldest entry
             if self.items.len() >= self.max_size {
                 self.items.remove(0);

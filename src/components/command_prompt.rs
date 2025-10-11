@@ -4,14 +4,14 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::Component;
 use crate::{
-    action::Action, app::cursor::CursorEditor, config::Config, types::Mode,
+    action::Action, app::cursor::TextEditor, config::Config, types::Mode,
     ui::util::calculate_cursor_position,
 };
 
 pub struct CommandPrompt {
     config: Config,
     action_tx: Option<UnboundedSender<Action>>,
-    cursor_editor: CursorEditor,
+    cursor_editor: TextEditor,
     prompt: String,
 }
 
@@ -20,7 +20,7 @@ impl Default for CommandPrompt {
         Self {
             config: Config::default(),
             action_tx: None,
-            cursor_editor: CursorEditor::new(),
+            cursor_editor: TextEditor::new(),
             prompt: "❯ ".to_string(),
         }
     }

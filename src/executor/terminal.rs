@@ -71,7 +71,7 @@ impl Terminal {
                 pixel_width: 0,
                 pixel_height: 0,
             })
-            .unwrap();
+            .map_err(|e| color_eyre::eyre::eyre!("Failed to open PTY: {}", e))?;
 
         // Spawn child process
         task::spawn_blocking(move || {
@@ -257,85 +257,21 @@ impl Terminal {
             .map_err(|e| color_eyre::eyre::eyre!("Failed to send input: {}", e))
     }
 
-    /// Send a character to the terminal
-    pub async fn send_char(&self, c: char) -> Result<()> {
-        self.send_input(Bytes::from(c.to_string().into_bytes()))
-            .await
-    }
 
-    /// Send a key code to the terminal (special keys like arrows, backspace, etc.)
-    pub async fn send_keycode(&self, code: KeyCode) -> Result<()> {
-        let bytes = match code {
-            KeyCode::Backspace => Bytes::from(vec![8]),
-            KeyCode::Enter => Bytes::from(vec![b'\n']),
-            KeyCode::Left => Bytes::from(vec![27, 91, 68]),
-            KeyCode::Right => Bytes::from(vec![27, 91, 67]),
-            KeyCode::Up => Bytes::from(vec![27, 91, 65]),
-            KeyCode::Down => Bytes::from(vec![27, 91, 66]),
-            KeyCode::Tab => Bytes::from(vec![9]),
-            KeyCode::Delete => Bytes::from(vec![27, 91, 51, 126]),
-            KeyCode::Home => Bytes::from(vec![27, 79, 72]),
-            KeyCode::End => Bytes::from(vec![27, 79, 70]),
-            KeyCode::PageUp => Bytes::from(vec![27, 91, 53, 126]),
-            KeyCode::PageDown => Bytes::from(vec![27, 91, 54, 126]),
-            KeyCode::Esc => Bytes::from(vec![27]),
-        };
 
-        self.send_input(bytes).await
-    }
 
-    /// Process a crossterm keyboard event and send corresponding input to the terminal
-    pub async fn process_keyboard_event(
-        &self,
-        key_event: &crossterm::event::KeyEvent,
-    ) -> Result<()> {
-        use crossterm::event::KeyCode as CrosstermKeyCode;
 
-        if key_event.kind == crossterm::event::KeyEventKind::Press {
-            match key_event.code {
-                CrosstermKeyCode::Char(c) => self.send_char(c).await?,
-                CrosstermKeyCode::Backspace => self.send_keycode(KeyCode::Backspace).await?,
-                CrosstermKeyCode::Enter => self.send_keycode(KeyCode::Enter).await?,
-                CrosstermKeyCode::Left => self.send_keycode(KeyCode::Left).await?,
-                CrosstermKeyCode::Right => self.send_keycode(KeyCode::Right).await?,
-                CrosstermKeyCode::Up => self.send_keycode(KeyCode::Up).await?,
-                CrosstermKeyCode::Down => self.send_keycode(KeyCode::Down).await?,
-                CrosstermKeyCode::Tab => self.send_keycode(KeyCode::Tab).await?,
-                CrosstermKeyCode::Delete => self.send_keycode(KeyCode::Delete).await?,
-                CrosstermKeyCode::Home => self.send_keycode(KeyCode::Home).await?,
-                CrosstermKeyCode::End => self.send_keycode(KeyCode::End).await?,
-                CrosstermKeyCode::PageUp => self.send_keycode(KeyCode::PageUp).await?,
-                CrosstermKeyCode::PageDown => self.send_keycode(KeyCode::PageDown).await?,
-                CrosstermKeyCode::Esc => self.send_keycode(KeyCode::Esc).await?,
-                _ => {} // Ignore other keys
-            }
-        }
 
-        Ok(())
-    }
 
     /// Update the terminal size
-    pub fn set_size(&mut self, rows: u16, cols: u16) {
+    pub fn set_size(&mut self, rows: u16, cols: u16) -> Result<()> {
         self.size = TermSize { rows, cols };
-        self.parser.write().unwrap().set_size(rows, cols);
+        self.parser
+            .write()
+            .map_err(|e| color_eyre::eyre::eyre!("Parser lock poisoned: {}", e))?
+            .set_size(rows, cols);
+        Ok(())
     }
 }
 
-/// Keyboard key codes for terminal input
-#[derive(Debug, Clone, Copy)]
-pub enum KeyCode {
-    Backspace,
-    Enter,
-    Left,
-    Right,
-    Up,
-    Down,
-    Tab,
-    Delete,
-    Home,
-    End,
-    PageUp,
-    PageDown,
-    Esc,
-    // Add other key codes as needed
-}
+

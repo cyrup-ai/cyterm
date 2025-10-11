@@ -66,6 +66,9 @@ pub enum Action {
     // Completion Manager
     ToggleCompletionManager,
 
+    // Interactive mode toggle
+    ToggleInteractiveMode,
+
     // Job cancellation
     CancelSelectedJob, // Cancel currently selected job in Jobs view
     CancelAllJobs,     // Cancel all running jobs

@@ -428,6 +428,12 @@ impl JobRunner {
         }
     }
 
+    /// Get Terminal instance for a session (needed for keyboard forwarding)
+    pub async fn get_terminal(&self, session_id: &str) -> Option<CyTerminal> {
+        let terminals = self.active_terminals.lock().await;
+        terminals.get(session_id).cloned()
+    }
+
     /// Cancel a running job by its ID.
     /// Returns true if the job was found and cancelled, false otherwise.
     pub async fn cancel_job(&self, job_id: &str) -> bool {

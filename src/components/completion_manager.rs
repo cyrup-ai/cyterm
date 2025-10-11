@@ -76,6 +76,12 @@ enum ItemSource {
 }
 
 impl CompletionManager {
+    /// Built-in cyterm commands that cannot be removed
+    const INTERNAL_COMMANDS: &'static [&'static str] = &[
+        "/jobs", "/logs", "/repl", "/help", "/clear", "/quit",
+        ":j", ":l", ":r", ":h", ":c", ":q",
+    ];
+
     pub fn new(
         command_provider: Rc<RefCell<BasicCompletionProvider>>,
         original_additional_commands: Vec<String>,
@@ -118,8 +124,11 @@ impl CompletionManager {
     }
 
     fn get_current_items(&self) -> Vec<CompletionItem> {
-        // Try to borrow the provider (can panic if already mutably borrowed)
-        let provider = self.command_provider.borrow();
+        // Safe borrow - returns empty vec on error instead of panicking
+        let provider = match self.command_provider.try_borrow() {
+            Ok(p) => p,
+            Err(_) => return Vec::new(), // Graceful degradation for rendering
+        };
 
         match self.active_tab {
             Tab::Commands => self.categorize_commands(provider.list_commands()),
@@ -131,13 +140,10 @@ impl CompletionManager {
         let mut items = Vec::new();
 
         // Define Internal commands (cyterm builtins) - cannot be removed
-        let internal: HashSet<String> = [
-            "/jobs", "/logs", "/repl", "/help", "/clear", "/quit", ":j", ":l", ":r", ":h", ":c",
-            ":q",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+        let internal: HashSet<String> = Self::INTERNAL_COMMANDS
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
 
         // Define common Shell commands - treated as profile items
         let shell: HashSet<String> = [
@@ -272,26 +278,70 @@ impl CompletionManager {
         items
     }
 
+    /// Validates command/keyword name for safe JSON5 serialization
+    ///
+    /// Allowed: alphanumeric, underscore, hyphen, period, colon, slash
+    /// Disallowed: spaces, quotes, brackets, backslashes, control chars
+    ///
+    /// Returns: Ok(()) if valid, Err(message) if invalid
+    #[inline]
+    fn validate_item_name(name: &str) -> Result<(), String> {
+        if name.is_empty() {
+            return Err("Name cannot be empty".to_string());
+        }
+
+        if name.len() > 64 {
+            return Err("Name too long (max 64 characters)".to_string());
+        }
+
+        for ch in name.chars() {
+            if !ch.is_alphanumeric() && ch != '_' && ch != '-' && ch != '.' && ch != ':' && ch != '/' {
+                return Err(format!(
+                    "Invalid character '{}': only letters, numbers, underscore, hyphen, period, colon, and slash allowed",
+                    ch
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
     fn add_item(&mut self, name: String) {
-        // Validate: no spaces, not empty
-        if name.is_empty() || name.contains(' ') {
+        // Validate input for safe JSON5 serialization
+        if let Err(error_msg) = Self::validate_item_name(&name) {
             self.dialog = Some(Dialog::Error {
-                message: "Invalid name: cannot be empty or contain spaces".to_string(),
+                message: error_msg,
             });
             return;
         }
 
         match self.active_tab {
             Tab::Commands => {
-                // Mutable borrow to add command
-                let mut provider = self.command_provider.borrow_mut();
+                // Safe mutable borrow with error handling
+                let mut provider = match self.command_provider.try_borrow_mut() {
+                    Ok(p) => p,
+                    Err(_) => {
+                        self.dialog = Some(Dialog::Error {
+                            message: "Cannot add command: provider is busy".to_string(),
+                        });
+                        return;
+                    }
+                };
                 provider.add_command(name.clone());
                 // Track for save detection
                 self.added_commands.push(name);
             }
             Tab::Keywords => {
-                // Mutable borrow to add keyword
-                let mut provider = self.command_provider.borrow_mut();
+                // Safe mutable borrow with error handling
+                let mut provider = match self.command_provider.try_borrow_mut() {
+                    Ok(p) => p,
+                    Err(_) => {
+                        self.dialog = Some(Dialog::Error {
+                            message: "Cannot add keyword: provider is busy".to_string(),
+                        });
+                        return;
+                    }
+                };
                 provider.add_keyword(name.clone());
                 // Track for save detection
                 self.added_keywords.push(name);
@@ -324,8 +374,16 @@ impl CompletionManager {
                     return;
                 }
 
-                // Mutable borrow to remove command
-                let mut provider = self.command_provider.borrow_mut();
+                // Safe mutable borrow with error handling
+                let mut provider = match self.command_provider.try_borrow_mut() {
+                    Ok(p) => p,
+                    Err(_) => {
+                        self.dialog = Some(Dialog::Error {
+                            message: "Cannot remove command: provider is busy".to_string(),
+                        });
+                        return;
+                    }
+                };
                 if provider.remove_command(name) {
                     // Track removal for save detection
                     self.removed_commands.push(name.clone());
@@ -333,7 +391,15 @@ impl CompletionManager {
             }
             CompletionItem::Keyword { name, .. } => {
                 // Keywords can always be removed (no Internal keywords)
-                let mut provider = self.command_provider.borrow_mut();
+                let mut provider = match self.command_provider.try_borrow_mut() {
+                    Ok(p) => p,
+                    Err(_) => {
+                        self.dialog = Some(Dialog::Error {
+                            message: "Cannot remove keyword: provider is busy".to_string(),
+                        });
+                        return;
+                    }
+                };
                 if provider.remove_keyword(name) {
                     // Track removal for save detection
                     self.removed_keywords.push(name.clone());
@@ -354,8 +420,11 @@ impl CompletionManager {
     fn get_additional_commands(&self) -> Vec<String> {
         use std::collections::HashSet;
 
-        // Get all commands from provider
-        let provider = self.command_provider.borrow();
+        // Safe borrow with graceful fallback
+        let provider = match self.command_provider.try_borrow() {
+            Ok(p) => p,
+            Err(_) => return Vec::new(), // Return empty on error
+        };
 
         let all_commands = provider.list_commands();
 
@@ -388,8 +457,11 @@ impl CompletionManager {
     fn get_additional_keywords(&self) -> Vec<String> {
         use std::collections::HashSet;
 
-        // Get all keywords from provider
-        let provider = self.command_provider.borrow();
+        // Safe borrow with graceful fallback
+        let provider = match self.command_provider.try_borrow() {
+            Ok(p) => p,
+            Err(_) => return Vec::new(), // Return empty on error
+        };
 
         let all_keywords = provider.list_keywords();
 

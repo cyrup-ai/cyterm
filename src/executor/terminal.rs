@@ -257,6 +257,108 @@ impl Terminal {
             .map_err(|e| color_eyre::eyre::eyre!("Failed to send input: {}", e))
     }
 
+    /// Send a character to the terminal
+    pub async fn send_char(&self, c: char) -> Result<()> {
+        self.send_input(Bytes::from(c.to_string().into_bytes()))
+            .await
+    }
+
+    /// Send a key code to the terminal (special keys like arrows, backspace, function keys, etc.)
+    /// Uses crossterm::event::KeyCode for full keyboard support with proper ANSI escape sequences
+    pub async fn send_keycode(&self, code: crossterm::event::KeyCode) -> Result<()> {
+        use crossterm::event::KeyCode as K;
+
+        let bytes = match code {
+            // Basic keys
+            K::Char(c) => Bytes::from(c.to_string().into_bytes()),
+            K::Backspace => Bytes::from(vec![8]),
+            K::Enter => Bytes::from(vec![b'\n']),
+            K::Tab => Bytes::from(vec![9]),
+            K::Esc => Bytes::from(vec![27]),
+
+            // Arrow keys (ANSI escape sequences)
+            K::Left => Bytes::from(vec![27, 91, 68]), // ESC [ D
+            K::Right => Bytes::from(vec![27, 91, 67]), // ESC [ C
+            K::Up => Bytes::from(vec![27, 91, 65]),   // ESC [ A
+            K::Down => Bytes::from(vec![27, 91, 66]), // ESC [ B
+
+            // Editing keys
+            K::Delete => Bytes::from(vec![27, 91, 51, 126]), // ESC [ 3 ~
+            K::Insert => Bytes::from(vec![27, 91, 50, 126]), // ESC [ 2 ~
+            K::Home => Bytes::from(vec![27, 79, 72]),        // ESC O H
+            K::End => Bytes::from(vec![27, 79, 70]),         // ESC O F
+            K::PageUp => Bytes::from(vec![27, 91, 53, 126]), // ESC [ 5 ~
+            K::PageDown => Bytes::from(vec![27, 91, 54, 126]), // ESC [ 6 ~
+
+            // Function keys (F1-F12)
+            K::F(1) => Bytes::from(vec![27, 79, 80]), // ESC O P
+            K::F(2) => Bytes::from(vec![27, 79, 81]), // ESC O Q
+            K::F(3) => Bytes::from(vec![27, 79, 82]), // ESC O R
+            K::F(4) => Bytes::from(vec![27, 79, 83]), // ESC O S
+            K::F(5) => Bytes::from(vec![27, 91, 49, 53, 126]), // ESC [ 15 ~
+            K::F(6) => Bytes::from(vec![27, 91, 49, 55, 126]), // ESC [ 17 ~
+            K::F(7) => Bytes::from(vec![27, 91, 49, 56, 126]), // ESC [ 18 ~
+            K::F(8) => Bytes::from(vec![27, 91, 49, 57, 126]), // ESC [ 19 ~
+            K::F(9) => Bytes::from(vec![27, 91, 50, 48, 126]), // ESC [ 20 ~
+            K::F(10) => Bytes::from(vec![27, 91, 50, 49, 126]), // ESC [ 21 ~
+            K::F(11) => Bytes::from(vec![27, 91, 50, 51, 126]), // ESC [ 23 ~
+            K::F(12) => Bytes::from(vec![27, 91, 50, 52, 126]), // ESC [ 24 ~
+            K::F(n) => {
+                // F13+ keys - use generic escape sequence
+                tracing::warn!("Function key F{} not supported, ignoring", n);
+                return Ok(());
+            }
+
+            // BackTab (Shift+Tab)
+            K::BackTab => Bytes::from(vec![27, 91, 90]), // ESC [ Z
+
+            // Special keys - log warning and ignore
+            K::CapsLock
+            | K::ScrollLock
+            | K::NumLock
+            | K::PrintScreen
+            | K::Pause
+            | K::Menu
+            | K::KeypadBegin => {
+                tracing::debug!("Special key {:?} ignored", code);
+                return Ok(());
+            }
+
+            // Modifier keys alone - ignore (only useful in combination)
+            K::Modifier(_) => {
+                return Ok(());
+            }
+
+            // Media keys - not supported in terminal context
+            K::Media(_) => {
+                tracing::debug!("Media key {:?} not supported in PTY", code);
+                return Ok(());
+            }
+
+            // Null key - ignore
+            K::Null => return Ok(()),
+        };
+
+        self.send_input(bytes).await
+    }
+
+    /// Process a crossterm keyboard event and send corresponding input to the terminal
+    /// Handles all key press events by routing them appropriately
+    pub async fn process_keyboard_event(
+        &self,
+        key_event: &crossterm::event::KeyEvent,
+    ) -> Result<()> {
+        // Only process key press events (ignore release, repeat)
+        if key_event.kind == crossterm::event::KeyEventKind::Press {
+            match key_event.code {
+                crossterm::event::KeyCode::Char(c) => self.send_char(c).await?,
+                // All other keys go through send_keycode with the SAME KeyCode type
+                code => self.send_keycode(code).await?,
+            }
+        }
+        Ok(())
+    }
+
     /// Update the terminal size
     pub fn set_size(&mut self, rows: u16, cols: u16) -> Result<()> {
         self.size = TermSize { rows, cols };

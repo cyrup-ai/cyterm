@@ -50,6 +50,7 @@ pub struct App {
     pub last_frame_time: Instant,
     pub config: Config,
     pub mode: Mode,
+    pub interactive_mode: bool,
 }
 
 impl App {
@@ -152,6 +153,7 @@ impl App {
             last_frame_time: Instant::now(),
             config,
             mode: Mode::Command,
+            interactive_mode: false,
         };
 
         // Try to load command history from file
@@ -532,6 +534,17 @@ impl App {
             _ => None,
         };
 
+        // Handle interactive mode toggle
+        if matches!(&action, Action::ToggleInteractiveMode) {
+            self.interactive_mode = !self.interactive_mode;
+            let mode_text = if self.interactive_mode {
+                "INTERACTIVE"
+            } else {
+                "COMMAND"
+            };
+            tracing::info!("Switched to {} mode", mode_text);
+        }
+
         // Handle job cancellation actions
         let needs_cancellation =
             matches!(&action, Action::CancelSelectedJob | Action::CancelAllJobs);
@@ -842,6 +855,38 @@ impl App {
     fn handle_key_event(&mut self, key: crossterm::event::KeyEvent) -> color_eyre::Result<()> {
         use crossterm::event::{KeyCode, KeyModifiers};
 
+        // ═══════════════════════════════════════════════════════════════
+        // KEYBOARD EVENT ROUTING (SINGLE ENTRY POINT)
+        // ═══════════════════════════════════════════════════════════════
+
+        // Check for Ctrl+I (mode toggle) FIRST - works in BOTH modes
+        if matches!(key.code, KeyCode::Char('i')) && key.modifiers.contains(KeyModifiers::CONTROL) {
+            self.handle_action(Action::ToggleInteractiveMode)?;
+            return Ok(());
+        }
+
+        // INTERACTIVE MODE: Forward ALL keys directly to PTY
+        if self.interactive_mode {
+            if let (Some(job_runner), Some(session_id)) = (&self.job_runner, &self.session_id) {
+                let session_id = session_id.clone();
+                let job_runner = job_runner.clone();
+                let key_clone = key;
+
+                tokio::spawn(async move {
+                    if let Some(terminal) = job_runner.get_terminal(&session_id).await {
+                        // Use Terminal's keyboard forwarding method!
+                        if let Err(e) = terminal.process_keyboard_event(&key_clone).await {
+                            tracing::error!("Failed to forward keyboard event to PTY: {}", e);
+                        }
+                    } else {
+                        tracing::warn!("Terminal not found for session: {}", session_id);
+                    }
+                });
+            }
+            return Ok(());
+        }
+
+        // COMMAND MODE: Normal keybinding + command prompt handling
         // First, try to look up action from config-driven keybindings
         let current_mode = self.current_mode();
         let config_action = self

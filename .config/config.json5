@@ -1,0 +1,68 @@
+{
+  "keybindings": {
+    "Home": {
+      "<q>": "Quit",
+      "<Ctrl-d>": "Quit",
+      "<Ctrl-c>": "Quit",
+      "<Ctrl-z>": "Suspend",
+      "<?>": "Help",
+      "<Ctrl-l>": "ClearScreen",
+      "<Enter>": "CommandMode"
+    },
+    "Command": {
+      "<q>": "Quit",
+      "<Ctrl-d>": "Quit",
+      "<Ctrl-c>": "Quit",
+      "<Esc>": "JobsMode",
+      "<?>": "Help",
+      "<Ctrl-l>": "ClearScreen",
+      "<Enter>": "ExecuteCommand",
+      "<Up>": "HistoryPrev",
+      "<Down>": "HistoryNext",
+      "<Tab>": "CommandComplete",
+      "<Ctrl-t>": "ToggleView",
+      "<F1>": "Help",
+      "<F5>": "Render"
+    },
+    "Jobs": {
+      "<q>": "Quit",
+      "<Ctrl-d>": "Quit",
+      "<Ctrl-c>": "Quit",
+      "<Esc>": "CommandMode",
+      "<?>": "Help",
+      "<Ctrl-l>": "ClearScreen",
+      "<Up>": "JobPrev",
+      "<Down>": "JobNext",
+      "<Ctrl-Up>": "ScrollUp",
+      "<Ctrl-Down>": "ScrollDown",
+      "<Ctrl-t>": "ToggleView",
+      "<F1>": "Help",
+      "<F5>": "Render"
+    }
+  },
+  "styles": {
+    "Home": {
+      "normal": "white",
+      "title_fg": "green bold",
+      "status_bar_fg": "black",
+      "status_bar_bg": "white"
+    },
+    "Command": {
+      "normal": "white",
+      "prompt_fg": "cyan bold",
+      "cmd_fg": "yellow",
+      "success_fg": "green",
+      "error_fg": "red bold",
+      "title_fg": "green bold",
+      "status_bar_fg": "black",
+      "status_bar_bg": "blue"
+    },
+    "Jobs": {
+      "normal": "white",
+      "selected_fg": "yellow bold",
+      "title_fg": "green bold",
+      "status_bar_fg": "black",
+      "status_bar_bg": "cyan"
+    }
+  }
+}

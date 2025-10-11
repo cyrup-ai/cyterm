@@ -44,6 +44,9 @@ pub struct CompletionManager {
 
     /// Runtime tracking: keywords removed this session
     removed_keywords: Vec<String>,
+
+    /// Cached categorized items (invalidated on mutations)
+    cached_items: Option<Vec<CompletionItem>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,8 +81,7 @@ enum ItemSource {
 impl CompletionManager {
     /// Built-in cyterm commands that cannot be removed
     const INTERNAL_COMMANDS: &'static [&'static str] = &[
-        "/jobs", "/logs", "/repl", "/help", "/clear", "/quit",
-        ":j", ":l", ":r", ":h", ":c", ":q",
+        "/jobs", "/logs", "/repl", "/help", "/clear", "/quit", ":j", ":l", ":r", ":h", ":c", ":q",
     ];
 
     pub fn new(
@@ -100,6 +102,7 @@ impl CompletionManager {
             removed_commands: Vec::new(),
             added_keywords: Vec::new(),
             removed_keywords: Vec::new(),
+            cached_items: None,
         }
     }
 
@@ -109,6 +112,8 @@ impl CompletionManager {
             // Reset state when opening
             self.selected_index = 0;
             self.dialog = None;
+            // Invalidate cache to ensure fresh data
+            self.cached_items = None;
         }
     }
 
@@ -123,17 +128,31 @@ impl CompletionManager {
             || !self.removed_keywords.is_empty()
     }
 
-    fn get_current_items(&self) -> Vec<CompletionItem> {
-        // Safe borrow - returns empty vec on error instead of panicking
+    fn get_current_items(&mut self) -> &[CompletionItem] {
+        // Return cached items if valid
+        if let Some(ref items) = self.cached_items {
+            return items.as_slice();
+        }
+
+        // Safe borrow with graceful fallback
         let provider = match self.command_provider.try_borrow() {
             Ok(p) => p,
-            Err(_) => return Vec::new(), // Graceful degradation for rendering
+            Err(_) => {
+                // Cannot borrow - cache empty slice and return
+                self.cached_items = Some(Vec::new());
+                return &[];
+            }
         };
 
-        match self.active_tab {
+        // Calculate and cache items
+        let items = match self.active_tab {
             Tab::Commands => self.categorize_commands(provider.list_commands()),
             Tab::Keywords => self.categorize_keywords(provider.list_keywords()),
-        }
+        };
+
+        self.cached_items = Some(items);
+        // Safe: we just set cached_items to Some
+        self.cached_items.as_deref().unwrap_or(&[])
     }
 
     fn categorize_commands(&self, commands: Vec<String>) -> Vec<CompletionItem> {
@@ -295,7 +314,13 @@ impl CompletionManager {
         }
 
         for ch in name.chars() {
-            if !ch.is_alphanumeric() && ch != '_' && ch != '-' && ch != '.' && ch != ':' && ch != '/' {
+            if !ch.is_alphanumeric()
+                && ch != '_'
+                && ch != '-'
+                && ch != '.'
+                && ch != ':'
+                && ch != '/'
+            {
                 return Err(format!(
                     "Invalid character '{}': only letters, numbers, underscore, hyphen, period, colon, and slash allowed",
                     ch
@@ -309,9 +334,7 @@ impl CompletionManager {
     fn add_item(&mut self, name: String) {
         // Validate input for safe JSON5 serialization
         if let Err(error_msg) = Self::validate_item_name(&name) {
-            self.dialog = Some(Dialog::Error {
-                message: error_msg,
-            });
+            self.dialog = Some(Dialog::Error { message: error_msg });
             return;
         }
 
@@ -330,6 +353,8 @@ impl CompletionManager {
                 provider.add_command(name.clone());
                 // Track for save detection
                 self.added_commands.push(name);
+                // Invalidate cache - item list changed
+                self.cached_items = None;
             }
             Tab::Keywords => {
                 // Safe mutable borrow with error handling
@@ -345,17 +370,21 @@ impl CompletionManager {
                 provider.add_keyword(name.clone());
                 // Track for save detection
                 self.added_keywords.push(name);
+                // Invalidate cache - item list changed
+                self.cached_items = None;
             }
         }
     }
 
     fn remove_selected(&mut self) {
+        // Capture index before mutably borrowing self
+        let selected_idx = self.selected_index;
         // Get current items to find selected
         let items = self.get_current_items();
 
-        let item = match items.get(self.selected_index) {
-            Some(item) => item,
-            None => return, // No selection or empty list
+        let item = match items.get(selected_idx) {
+            Some(item) => item.clone(), // Clone to release borrow
+            None => return,             // No selection or empty list
         };
 
         match item {
@@ -384,9 +413,11 @@ impl CompletionManager {
                         return;
                     }
                 };
-                if provider.remove_command(name) {
+                if provider.remove_command(&name) {
                     // Track removal for save detection
-                    self.removed_commands.push(name.clone());
+                    self.removed_commands.push(name);
+                    // Invalidate cache - item list changed
+                    self.cached_items = None;
                 }
             }
             CompletionItem::Keyword { name, .. } => {
@@ -400,9 +431,11 @@ impl CompletionManager {
                         return;
                     }
                 };
-                if provider.remove_keyword(name) {
+                if provider.remove_keyword(&name) {
                     // Track removal for save detection
-                    self.removed_keywords.push(name.clone());
+                    self.removed_keywords.push(name);
+                    // Invalidate cache - item list changed
+                    self.cached_items = None;
                 }
             }
         }
@@ -429,13 +462,10 @@ impl CompletionManager {
         let all_commands = provider.list_commands();
 
         // Define Internal commands (same as categorize_commands logic)
-        let internal: HashSet<String> = [
-            "/jobs", "/logs", "/repl", "/help", "/clear", "/quit", ":j", ":l", ":r", ":h", ":c",
-            ":q",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+        let internal: HashSet<String> = Self::INTERNAL_COMMANDS
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
 
         // Get Profile commands
         let profile_provider =
@@ -478,6 +508,25 @@ impl CompletionManager {
             .collect()
     }
 
+    /// Detects indentation style from config content
+    ///
+    /// Searches for existing array formatting and extracts indent string.
+    /// Returns detected indentation or "  " (2 spaces) as fallback.
+    fn detect_indentation(content: &str) -> String {
+        // Look for any array with items to detect indentation
+        // Pattern: [ followed by newline, then whitespace, then quote
+        let pattern = regex::Regex::new(r#"\[\s*\n(\s+)""#).unwrap();
+
+        if let Some(captures) = pattern.captures(content) {
+            if let Some(indent) = captures.get(1) {
+                return indent.as_str().to_string();
+            }
+        }
+
+        // Fallback: JSON5 standard 2-space indent
+        "  ".to_string()
+    }
+
     /// Save changes to config.json5 file
     ///
     /// Process:
@@ -517,29 +566,37 @@ impl CompletionManager {
         // Start with original content
         let mut result = config_content;
 
+        // Detect user's indentation style
+        let indent = Self::detect_indentation(&result);
+        let item_indent = format!("  {}", indent); // One level deeper
+
         // === UPDATE additional_commands ARRAY ===
 
         // Regex pattern explanation:
         // "additional_commands"  - Match the key literally
         // \s*:\s*                - Match colon with optional whitespace
         // \[                     - Match opening bracket
-        // [^\]]*                 - Match any content except closing bracket (non-greedy)
+        // (?:[^"\[\]]|"[^"]*")*  - Match array content:
+        //   [^"\[\]]             - Any char except quote or brackets
+        //   OR "[^"]*"           - Quoted string (handles brackets inside quotes)
         // \]                     - Match closing bracket
-        let commands_pattern = Regex::new(r#""additional_commands"\s*:\s*\[[^\]]*\]"#)
-            .map_err(|e| format!("Regex error: {}", e))?;
+        let commands_pattern =
+            Regex::new(r#""additional_commands"\s*:\s*\[(?:[^"\[\]]|"[^"]*")*\]"#)
+                .map_err(|e| format!("Regex error: {}", e))?;
 
-        // Format as JSON5 array with proper indentation
+        // Format as JSON5 array with detected indentation
         let commands_json = if current_commands.is_empty() {
             "[]".to_string()
         } else {
-            // Multi-line format matching config.json5 style (6 spaces indent)
             format!(
-                "[\n      {}\n    ]",
+                "[\n{}{}\n{}]",
+                item_indent,
                 current_commands
                     .iter()
                     .map(|c| format!(r#""{c}""#))
                     .collect::<Vec<_>>()
-                    .join(",\n      ")
+                    .join(&format!(",\n{}", item_indent)),
+                indent
             )
         };
 
@@ -553,19 +610,24 @@ impl CompletionManager {
 
         // === UPDATE additional_keywords ARRAY ===
 
-        let keywords_pattern = Regex::new(r#""additional_keywords"\s*:\s*\[[^\]]*\]"#)
-            .map_err(|e| format!("Regex error: {}", e))?;
+        // Same robust pattern as commands - handles brackets in quoted strings
+        let keywords_pattern =
+            Regex::new(r#""additional_keywords"\s*:\s*\[(?:[^"\[\]]|"[^"]*")*\]"#)
+                .map_err(|e| format!("Regex error: {}", e))?;
 
+        // Use same indentation as commands (already detected)
         let keywords_json = if current_keywords.is_empty() {
             "[]".to_string()
         } else {
             format!(
-                "[\n      {}\n    ]",
+                "[\n{}{}\n{}]",
+                item_indent,
                 current_keywords
                     .iter()
                     .map(|k| format!(r#""{k}""#))
                     .collect::<Vec<_>>()
-                    .join(",\n      ")
+                    .join(&format!(",\n{}", item_indent)),
+                indent
             )
         };
 
@@ -621,7 +683,7 @@ impl CompletionManager {
         Ok(())
     }
 
-    fn draw_sidebar(&self, frame: &mut Frame, area: Rect) -> Result<()> {
+    fn draw_sidebar(&mut self, frame: &mut Frame, area: Rect) -> Result<()> {
         // Split sidebar into sections
         let chunks = Layout::default()
             .direction(Direction::Vertical)
@@ -735,7 +797,9 @@ impl CompletionManager {
         Ok(())
     }
 
-    fn draw_items_list(&self, frame: &mut Frame, area: Rect) -> Result<()> {
+    fn draw_items_list(&mut self, frame: &mut Frame, area: Rect) -> Result<()> {
+        // Capture index before mutably borrowing self
+        let selected_idx = self.selected_index;
         let items = self.get_current_items();
 
         let list_items: Vec<ListItem> = items
@@ -752,7 +816,7 @@ impl CompletionManager {
                     }
                     CompletionItem::Command { name, source }
                     | CompletionItem::Keyword { name, source } => {
-                        let prefix = if i == self.selected_index { "> " } else { "  " };
+                        let prefix = if i == selected_idx { "> " } else { "  " };
                         let suffix = if matches!(source, ItemSource::Runtime) {
                             " ★"
                         } else {
@@ -760,7 +824,7 @@ impl CompletionManager {
                         };
                         let content = format!("{}{}{}", prefix, name, suffix);
 
-                        let style = if i == self.selected_index {
+                        let style = if i == selected_idx {
                             Style::default().fg(Color::Black).bg(Color::White)
                         } else {
                             match source {
@@ -797,16 +861,19 @@ impl CompletionManager {
         Ok(())
     }
 
-    fn draw_preview(&self, frame: &mut Frame, area: Rect) -> Result<()> {
+    fn draw_preview(&mut self, frame: &mut Frame, area: Rect) -> Result<()> {
+        // Capture values before mutably borrowing self
+        let selected_idx = self.selected_index;
+        let profile = self.config.completion.profile.clone();
         let items = self.get_current_items();
 
-        let preview_text = if let Some(item) = items.get(self.selected_index) {
+        let preview_text = if let Some(item) = items.get(selected_idx) {
             match item {
                 CompletionItem::Command { name, source } => {
                     let source_text = match source {
                         ItemSource::Internal => "Internal (cyterm)".to_string(),
                         ItemSource::Profile => {
-                            format!("Profile ({})", self.config.completion.profile)
+                            format!("Profile ({})", profile)
                         }
                         ItemSource::Config => "Config (additional_commands)".to_string(),
                         ItemSource::Runtime => "Runtime (added this session)".to_string(),
@@ -821,7 +888,7 @@ impl CompletionManager {
                 CompletionItem::Keyword { name, source } => {
                     let source_text = match source {
                         ItemSource::Profile => {
-                            format!("Profile ({})", self.config.completion.profile)
+                            format!("Profile ({})", profile)
                         }
                         ItemSource::Config => "Config (additional_keywords)".to_string(),
                         ItemSource::Runtime => "Runtime (added this session)".to_string(),
@@ -1084,7 +1151,8 @@ impl Component for CompletionManager {
             }
             Action::CursorDown | Action::JobNext => {
                 let items = self.get_current_items();
-                if self.selected_index < items.len().saturating_sub(1) {
+                let items_len = items.len();
+                if self.selected_index < items_len.saturating_sub(1) {
                     self.selected_index += 1;
                 }
             }

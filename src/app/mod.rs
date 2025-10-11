@@ -36,6 +36,7 @@ pub struct App {
     job_runner: Option<crate::executor::JobRunner>,
     job_rx: Option<tokio::sync::mpsc::UnboundedReceiver<crate::message::CommandOutput>>,
     session_id: Option<String>,
+    session_config: Option<SessionConfig>,
 
     // Completion system
     completion_provider: Box<dyn CompletionProvider>,
@@ -145,6 +146,7 @@ impl App {
             job_runner: None,
             job_rx: None,
             session_id: None,
+            session_config: None,
             completion_provider: Box::new(composite_provider),
             current_completions: Completions::default(),
             command_provider: command_provider_shared,
@@ -248,22 +250,32 @@ impl App {
     /// Save current session state (config + history) to disk
     pub fn save_session_state(&self) -> color_eyre::Result<()> {
         use crate::components::unified_view::UnifiedView;
-        use crate::executor::session_config::SessionState;
+        use crate::executor::session_config::{SessionConfigPersisted, SessionState};
 
+        // Clone history once, conditionally based on size
         let history = if let Some(unified) = self.get_component::<UnifiedView>("unified_view") {
-            unified.entries.clone()
+            if unified.entries.len() > 1000 {
+                // Only keep last 1000 entries to prevent unbounded growth
+                unified.entries[unified.entries.len() - 1000..].to_vec()
+            } else {
+                unified.entries.clone()
+            }
         } else {
             Vec::new()
         };
 
-        // Limit to last 1000 entries to prevent unbounded growth
-        let history = if history.len() > 1000 {
-            history[history.len() - 1000..].to_vec()
-        } else {
-            history
-        };
+        // Use actual session config if available, otherwise create minimal default
+        let config = self
+            .session_config
+            .as_ref()
+            .map(SessionConfigPersisted::from)
+            .unwrap_or_else(|| SessionConfigPersisted {
+                name: "default".to_string(),
+                cwd: std::env::current_dir().ok(),
+                controlling_tty: true,
+                terminal_size: (80, 24),
+            });
 
-        let config = SessionConfig::default();
         let session_id = self
             .session_id
             .clone()
@@ -716,7 +728,7 @@ impl App {
 
         let session_config = session_state
             .as_ref()
-            .map(|s| s.config.clone())
+            .map(|s| SessionConfig::from(s.config.clone()))
             .unwrap_or_else(SessionConfig::default);
 
         let session_id = job_runner.create_session(session_config.clone()).await?;
@@ -724,6 +736,7 @@ impl App {
         self.job_runner = Some(job_runner.clone());
         self.job_rx = Some(job_rx);
         self.session_id = Some(session_id.clone());
+        self.session_config = Some(session_config);
 
         // Restore history if session state was loaded
         if let Some(state) = session_state {

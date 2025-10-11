@@ -87,6 +87,49 @@ impl SessionConfig {
     }
 }
 
+/// Minimal session configuration for persistence (excludes env vars)
+///
+/// This struct contains only the fields that should be persisted across sessions.
+/// Environment variables are intentionally excluded for security/privacy.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionConfigPersisted {
+    /// Session name/identifier
+    pub name: String,
+    /// Working directory for the session
+    pub cwd: Option<PathBuf>,
+    /// Whether PTY should be the controlling terminal
+    pub controlling_tty: bool,
+    /// Terminal size (cols, rows)
+    pub terminal_size: (u16, u16),
+}
+
+impl From<&SessionConfig> for SessionConfigPersisted {
+    fn from(config: &SessionConfig) -> Self {
+        Self {
+            name: config.name.clone(),
+            cwd: config.cwd.clone(),
+            controlling_tty: config.controlling_tty,
+            terminal_size: config.terminal_size,
+        }
+    }
+}
+
+impl From<SessionConfigPersisted> for SessionConfig {
+    fn from(persisted: SessionConfigPersisted) -> Self {
+        Self {
+            name: persisted.name,
+            cwd: persisted.cwd,
+            env_vars: HashMap::new(),
+            env_remove: Vec::new(),
+            env_clear: false,
+            #[cfg(unix)]
+            umask: None,
+            controlling_tty: persisted.controlling_tty,
+            terminal_size: persisted.terminal_size,
+        }
+    }
+}
+
 /// Atomic file write using temp file + fsync + rename pattern
 ///
 /// Prevents corruption from crashes during write by:
@@ -103,7 +146,8 @@ pub fn atomic_write(path: impl AsRef<std::path::Path>, contents: &[u8]) -> color
     let pid = std::process::id();
 
     // Create temp file path with PID to avoid conflicts
-    let temp_path = path.with_extension(format!("tmp.{}", pid));
+    // Appends .tmp.{pid} to full path (not replacing extension)
+    let temp_path = PathBuf::from(format!("{}.tmp.{}", path.display(), pid));
 
     // Ensure parent directory exists
     if let Some(parent) = path.parent() {
@@ -133,12 +177,12 @@ pub fn atomic_write(path: impl AsRef<std::path::Path>, contents: &[u8]) -> color
 /// Complete session state including config and history
 ///
 /// Used for persisting and restoring sessions across app restarts.
-/// Stores both the session configuration (cwd, env vars) and the
-/// command history with output.
+/// Stores the minimal session configuration (cwd, terminal size) and
+/// command history. Environment variables are NOT persisted.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionState {
-    /// Session configuration (cwd, env vars, terminal size, etc.)
-    pub config: SessionConfig,
+    /// Minimal session configuration (cwd, terminal size - NO env vars)
+    pub config: SessionConfigPersisted,
     /// Command history with outputs
     pub history: Vec<crate::types::HistoryEntry>,
     /// Unique session identifier

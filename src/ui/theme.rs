@@ -1,6 +1,18 @@
+//! DEPRECATED: DraculaTheme is no longer used in the application.
+//! All colors are now config-driven via .config/config.json5
+//!
+//! This module is kept only for reference and will be removed in a future version.
+//! Do not use DraculaTheme in new code.
+
+#![allow(dead_code)]
+
 use ratatui::style::Color;
 
 /// Dracula color palette
+#[deprecated(
+    since = "0.2.0",
+    note = "Use config-driven styles via Config::get_style_or()"
+)]
 pub struct DraculaTheme;
 
 impl DraculaTheme {
@@ -14,7 +26,6 @@ impl DraculaTheme {
     #[allow(dead_code)]
     pub const ORANGE: Color = Color::Rgb(255, 184, 108);
     pub const PINK: Color = Color::Rgb(255, 121, 198);
-    pub const PURPLE: Color = Color::Rgb(189, 147, 249);
     pub const RED: Color = Color::Rgb(255, 85, 85);
     pub const YELLOW: Color = Color::Rgb(241, 250, 140);
 }

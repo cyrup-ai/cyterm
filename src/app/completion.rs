@@ -1,95 +1,263 @@
-/// Handle tab completions for commands
-pub fn get_completions(command_input: &str) -> Vec<String> {
-    let input = command_input.trim();
+use std::collections::HashSet;
 
-    // First, handle internal commands
-    if input.starts_with('/') || input.starts_with(':') {
-        let commands = vec![
-            "/jobs", "/logs", "/repl", "/help", "/clear", "/quit", ":j", ":l", ":r", ":h", ":c",
-            ":q",
-        ];
+use super::types::Completions;
 
-        // Filter commands that start with the current input
-        return commands
-            .into_iter()
-            .filter(|cmd| cmd.starts_with(input))
-            .map(|cmd| cmd.to_string())
-            .collect();
+/// Trait for pluggable completion strategies
+pub trait CompletionProvider {
+    /// Generate completions based on the current input
+    fn generate_completions(&self, input: &str) -> Completions;
+}
+
+/// Simple completion provider for commands and common keywords
+pub struct BasicCompletionProvider {
+    commands: HashSet<String>,
+    keywords: HashSet<String>,
+}
+
+impl Default for BasicCompletionProvider {
+    fn default() -> Self {
+        let mut commands = HashSet::new();
+
+        // Cyterm internal commands (slash commands)
+        commands.insert("/jobs".to_string());
+        commands.insert("/logs".to_string());
+        commands.insert("/repl".to_string());
+        commands.insert("/help".to_string());
+        commands.insert("/clear".to_string());
+        commands.insert("/quit".to_string());
+
+        // Colon shortcuts
+        commands.insert(":j".to_string());
+        commands.insert(":l".to_string());
+        commands.insert(":r".to_string());
+        commands.insert(":h".to_string());
+        commands.insert(":c".to_string());
+        commands.insert(":q".to_string());
+
+        let mut keywords = HashSet::new();
+
+        // Common shell commands
+        keywords.insert("ls".to_string());
+        keywords.insert("cd".to_string());
+        keywords.insert("pwd".to_string());
+        keywords.insert("echo".to_string());
+        keywords.insert("cat".to_string());
+        keywords.insert("grep".to_string());
+        keywords.insert("find".to_string());
+        keywords.insert("mkdir".to_string());
+        keywords.insert("rm".to_string());
+        keywords.insert("cp".to_string());
+        keywords.insert("mv".to_string());
+        keywords.insert("touch".to_string());
+
+        // Rust keywords (for code snippets)
+        keywords.insert("fn".to_string());
+        keywords.insert("let".to_string());
+        keywords.insert("mut".to_string());
+        keywords.insert("const".to_string());
+        keywords.insert("static".to_string());
+        keywords.insert("pub".to_string());
+        keywords.insert("struct".to_string());
+        keywords.insert("enum".to_string());
+        keywords.insert("impl".to_string());
+        keywords.insert("trait".to_string());
+        keywords.insert("match".to_string());
+        keywords.insert("if".to_string());
+        keywords.insert("else".to_string());
+        keywords.insert("for".to_string());
+        keywords.insert("while".to_string());
+        keywords.insert("loop".to_string());
+        keywords.insert("return".to_string());
+        keywords.insert("use".to_string());
+        keywords.insert("mod".to_string());
+        keywords.insert("crate".to_string());
+
+        Self { commands, keywords }
+    }
+}
+
+impl BasicCompletionProvider {
+    /// Create a new completion provider with custom commands
+    pub fn new(commands: Vec<String>) -> Self {
+        let mut provider = Self::default();
+        for cmd in commands {
+            provider.commands.insert(cmd);
+        }
+        provider
     }
 
-    // For shell commands, try to get completions from zsh
-    // This only works for a basic set of commands and files
-    if !input.is_empty() {
-        let words: Vec<&str> = input.split_whitespace().collect();
+    /// Add a custom command to the completion provider
+    pub fn add_command(&mut self, command: String) {
+        self.commands.insert(command);
+    }
 
-        // Only try to complete the last word
-        if let Some(last_word) = words.last() {
-            let mut completions = Vec::new();
+    /// Add a custom keyword to the completion provider
+    pub fn add_keyword(&mut self, keyword: String) {
+        self.keywords.insert(keyword);
+    }
+}
 
-            // Try to complete files in the current directory
-            if last_word.contains('/') || !last_word.starts_with('-') {
-                let base_dir = if last_word.contains('/') {
-                    std::path::Path::new(last_word)
-                        .parent()
-                        .map(|p| p.to_string_lossy().to_string())
-                        .unwrap_or_else(|| ".".to_string())
-                } else {
-                    ".".to_string()
+impl CompletionProvider for BasicCompletionProvider {
+    fn generate_completions(&self, input: &str) -> Completions {
+        let trimmed = input.trim();
+
+        // Early return for empty input
+        if trimmed.is_empty() {
+            return Completions::default();
+        }
+
+        // Try to complete commands first (if it starts with a letter, slash, or colon)
+        if trimmed
+            .chars()
+            .next()
+            .map_or(false, |c| c.is_alphabetic() || c == '/' || c == ':')
+        {
+            let command_completions: Vec<String> = self
+                .commands
+                .iter()
+                .filter(|cmd| cmd.starts_with(trimmed))
+                .cloned()
+                .collect();
+
+            if !command_completions.is_empty() {
+                return Completions {
+                    items: command_completions,
+                    selected: 0,
                 };
+            }
+        }
 
-                let file_prefix = std::path::Path::new(last_word)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| last_word.to_string());
+        // If no command completions were found, try keyword completions
+        let keyword_completions: Vec<String> = self
+            .keywords
+            .iter()
+            .filter(|kw| kw.starts_with(trimmed))
+            .cloned()
+            .collect();
 
-                // Try to read the directory and filter matching entries
-                let base_dir_clone = base_dir.clone(); // Clone to avoid move
-                if let Ok(entries) = std::fs::read_dir(&base_dir) {
-                    for entry in entries.flatten() {
-                        if let Some(name) = entry.file_name().to_str() {
-                            if name.starts_with(&file_prefix) {
-                                let path = if base_dir_clone == "." {
-                                    name.to_string()
-                                } else {
-                                    format!("{}/{}", base_dir_clone, name)
-                                };
+        if !keyword_completions.is_empty() {
+            return Completions {
+                items: keyword_completions,
+                selected: 0,
+            };
+        }
 
-                                // Add trailing slash for directories
-                                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                                    completions.push(format!("{}/", path));
-                                } else {
-                                    completions.push(path);
-                                }
-                            }
+        // If no completions were found, return empty completions
+        Completions::default()
+    }
+}
+
+/// File system completion provider for path completion
+pub struct FileSystemCompletionProvider {
+    base_path: std::path::PathBuf,
+}
+
+impl Default for FileSystemCompletionProvider {
+    fn default() -> Self {
+        Self {
+            base_path: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
+        }
+    }
+}
+
+impl FileSystemCompletionProvider {
+    /// Create a new file system completion provider with a custom base path
+    pub fn new(base_path: std::path::PathBuf) -> Self {
+        Self { base_path }
+    }
+}
+
+impl CompletionProvider for FileSystemCompletionProvider {
+    fn generate_completions(&self, input: &str) -> Completions {
+        let trimmed = input.trim();
+
+        if trimmed.is_empty() {
+            return Completions::default();
+        }
+
+        let mut candidates = Vec::new();
+
+        // Determine the directory to search and the prefix to match
+        let (search_dir, prefix) = if trimmed.contains('/') {
+            let path = std::path::Path::new(trimmed);
+            let dir = path.parent().unwrap_or(std::path::Path::new("."));
+            let prefix = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            (dir.to_path_buf(), prefix.to_string())
+        } else {
+            (self.base_path.clone(), trimmed.to_string())
+        };
+
+        // Read directory and collect matching entries
+        if let Ok(entries) = std::fs::read_dir(&search_dir) {
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str() {
+                    if name.starts_with(&prefix) {
+                        let mut path = if search_dir == std::path::Path::new(".") {
+                            name.to_string()
+                        } else {
+                            format!("{}/{}", search_dir.display(), name)
+                        };
+
+                        // Add trailing slash for directories
+                        if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                            path.push('/');
                         }
+
+                        candidates.push(path);
                     }
                 }
             }
+        }
 
-            // If we have completions, replace the last word with them
-            if !completions.is_empty() {
-                return completions
-                    .into_iter()
-                    .map(|completion| {
-                        let mut result = words[..words.len() - 1].join(" ");
-                        if !result.is_empty() {
-                            result.push(' ');
-                        }
-                        result.push_str(&completion);
-                        result
-                    })
-                    .collect();
-            }
+        Completions {
+            items: candidates,
+            selected: 0,
+        }
+    }
+}
+
+/// Composite completion provider that combines multiple providers
+pub struct CompositeCompletionProvider {
+    providers: Vec<Box<dyn CompletionProvider>>,
+}
+
+impl CompositeCompletionProvider {
+    /// Create a new composite completion provider
+    pub fn new() -> Self {
+        Self {
+            providers: Vec::new(),
         }
     }
 
-    // No completions found
-    Vec::new()
+    /// Add a provider to the composite
+    pub fn add_provider(&mut self, provider: Box<dyn CompletionProvider>) {
+        self.providers.push(provider);
+    }
 }
 
-/// Apply tab completion to the current input
-pub fn complete_command(command_input: &mut String, completions: &[String]) {
-    if let Some(completion) = completions.first() {
-        *command_input = completion.to_string();
+impl Default for CompositeCompletionProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CompletionProvider for CompositeCompletionProvider {
+    fn generate_completions(&self, input: &str) -> Completions {
+        let mut all_candidates = Vec::new();
+
+        // Collect completions from all providers
+        for provider in &self.providers {
+            let completions = provider.generate_completions(input);
+            all_candidates.extend(completions.items);
+        }
+
+        // Deduplicate and sort
+        all_candidates.sort();
+        all_candidates.dedup();
+
+        Completions {
+            items: all_candidates,
+            selected: 0,
+        }
     }
 }

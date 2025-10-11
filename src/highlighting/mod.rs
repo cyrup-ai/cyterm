@@ -1,60 +1,4 @@
-use crate::ui::DraculaTheme;
 use ratatui::style::{Color, Modifier, Style};
-use syntect::{
-    highlighting::{Style as SyntectStyle, ThemeSet},
-    parsing::{SyntaxReference, SyntaxSet},
-};
-
-static SYNTAXES: std::sync::OnceLock<SyntaxSet> = std::sync::OnceLock::new();
-static THEMES: std::sync::OnceLock<ThemeSet> = std::sync::OnceLock::new();
-
-/// Get syntax set with bundled syntaxes
-pub fn get_syntax_set() -> &'static SyntaxSet {
-    SYNTAXES.get_or_init(|| SyntaxSet::load_defaults_newlines())
-}
-
-/// Get theme set with bundled themes
-pub fn get_theme_set() -> &'static ThemeSet {
-    THEMES.get_or_init(ThemeSet::load_defaults)
-}
-
-/// Get syntax for a given filename
-pub fn get_syntax_for_file(filename: &str) -> Option<&'static SyntaxReference> {
-    get_syntax_set().find_syntax_for_file(filename).ok()?
-}
-
-/// Convert a syntect style to a ratatui style
-pub fn convert_style(style: &SyntectStyle) -> Style {
-    let foreground = Color::Rgb(style.foreground.r, style.foreground.g, style.foreground.b);
-    let background = if style.background.a > 0 {
-        Color::Rgb(style.background.r, style.background.g, style.background.b)
-    } else {
-        Color::Reset
-    };
-
-    let mut style_builder = Style::default().fg(foreground).bg(background);
-
-    if style
-        .font_style
-        .contains(syntect::highlighting::FontStyle::BOLD)
-    {
-        style_builder = style_builder.add_modifier(Modifier::BOLD);
-    }
-    if style
-        .font_style
-        .contains(syntect::highlighting::FontStyle::ITALIC)
-    {
-        style_builder = style_builder.add_modifier(Modifier::ITALIC);
-    }
-    if style
-        .font_style
-        .contains(syntect::highlighting::FontStyle::UNDERLINE)
-    {
-        style_builder = style_builder.add_modifier(Modifier::UNDERLINED);
-    }
-
-    style_builder
-}
 
 /// Highlight a shell command with simple syntax highlighting
 pub fn highlight_shell_command(cmd: &str) -> Vec<(Style, String)> {
@@ -136,38 +80,38 @@ pub fn highlight_shell_command(cmd: &str) -> Vec<(Style, String)> {
             // Command position (first word or after ;, |, &)
             if commands.contains(&word) {
                 Style::default()
-                    .fg(DraculaTheme::CYAN)
+                    .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
-                    .fg(DraculaTheme::GREEN)
+                    .fg(Color::Green)
                     .add_modifier(Modifier::BOLD)
             }
         } else if keywords.contains(&word) {
             // Shell keywords
             Style::default()
-                .fg(DraculaTheme::PURPLE)
+                .fg(Color::Magenta)
                 .add_modifier(Modifier::BOLD)
         } else if word.starts_with('$') {
             // Variables
-            Style::default().fg(DraculaTheme::YELLOW)
+            Style::default().fg(Color::Yellow)
         } else if word.starts_with('-') {
             // Command options
-            Style::default().fg(DraculaTheme::CYAN)
+            Style::default().fg(Color::Cyan)
         } else if word.starts_with('"') && word.ends_with('"')
             || word.starts_with('\'') && word.ends_with('\'')
         {
             // Quoted strings
-            Style::default().fg(DraculaTheme::YELLOW)
+            Style::default().fg(Color::Yellow)
         } else {
             // Regular text
-            Style::default().fg(DraculaTheme::FOREGROUND)
+            Style::default().fg(Color::White)
         };
 
         // Add any text before this word with default style
         if start > last_end {
             result.push((
-                Style::default().fg(DraculaTheme::FOREGROUND),
+                Style::default().fg(Color::White),
                 cmd[last_end..start].to_string(),
             ));
         }
@@ -180,61 +124,10 @@ pub fn highlight_shell_command(cmd: &str) -> Vec<(Style, String)> {
     // Add any remaining text
     if last_end < cmd.len() {
         result.push((
-            Style::default().fg(DraculaTheme::FOREGROUND),
+            Style::default().fg(Color::White),
             cmd[last_end..].to_string(),
         ));
     }
 
     result
-}
-
-/// Apply syntax highlighting to text
-pub fn highlight_text(
-    text: &str,
-    syntax: Option<&SyntaxReference>,
-) -> Option<Vec<Vec<(Style, String)>>> {
-    // Early return if no syntax is provided
-    let syntax = syntax?;
-
-    // Get necessary components for syntax highlighting
-    let syntax_set = get_syntax_set();
-    let theme_set = get_theme_set();
-    let theme = &theme_set.themes["base16-ocean.dark"];
-
-    // Create a syntax highlighter
-    let mut h = syntect::easy::HighlightLines::new(syntax, theme);
-
-    // Split the text into lines
-    let lines: Vec<&str> = text.lines().collect();
-
-    // Create a vector to hold the highlighted text
-    let mut result = Vec::with_capacity(lines.len());
-
-    // Highlight each line
-    for line in lines {
-        // Skip highlighting for empty lines
-        if line.is_empty() {
-            result.push(vec![(Style::default(), String::new())]);
-            continue;
-        }
-
-        // Highlight the line
-        match h.highlight_line(line, syntax_set) {
-            Ok(ranges) => {
-                // Convert syntect styles to ratatui styles
-                let styled: Vec<(Style, String)> = ranges
-                    .into_iter()
-                    .map(|(style, text)| (convert_style(&style), text.to_string()))
-                    .collect();
-
-                result.push(styled);
-            }
-            Err(_) => {
-                // Fall back to unstyled text on error
-                result.push(vec![(Style::default(), line.to_string())]);
-            }
-        }
-    }
-
-    Some(result)
 }

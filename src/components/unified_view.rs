@@ -7,10 +7,7 @@ use crate::{
     action::Action,
     app::types::{HistoryEntry, Mode},
     config::Config,
-    ui::{
-        pseudo_terminal::PseudoTerminal, theme::DraculaTheme, throbber::Throbber,
-        util::rounded_border_set,
-    },
+    ui::{pseudo_terminal::PseudoTerminal, throbber::Throbber, util::rounded_border_set},
 };
 
 pub struct UnifiedView {
@@ -86,21 +83,21 @@ impl Component for UnifiedView {
         let running_style = self
             .config
             .get_style(Mode::Jobs, "job_running_fg")
-            .unwrap_or_else(|| Style::default().fg(DraculaTheme::YELLOW));
+            .unwrap_or_else(|| Style::default().fg(Color::Yellow));
         let completed_style = self
             .config
             .get_style(Mode::Jobs, "job_completed_fg")
-            .unwrap_or_else(|| Style::default().fg(DraculaTheme::GREEN));
+            .unwrap_or_else(|| Style::default().fg(Color::Green));
         let failed_style = self
             .config
             .get_style(Mode::Jobs, "job_failed_fg")
-            .unwrap_or_else(|| Style::default().fg(DraculaTheme::RED));
+            .unwrap_or_else(|| Style::default().fg(Color::Red));
         let cancelled_style = self
             .config
             .get_style(Mode::Jobs, "job_cancelled_fg")
             .unwrap_or_else(|| Style::default().fg(ratatui::style::Color::Gray));
 
-        let history_block = Block::default().style(Style::default().bg(DraculaTheme::BACKGROUND));
+        let history_block = Block::default().style(Style::default().bg(Color::Black));
         let history_area = area;
         frame.render_widget(history_block, area);
 
@@ -124,17 +121,28 @@ impl Component for UnifiedView {
 
                 // Render command with prompt
                 let prompt = "❯ ";
+                let prompt_color = self
+                    .config
+                    .get_style(Mode::Command, "prompt_fg")
+                    .and_then(|s| s.fg)
+                    .unwrap_or(Color::Cyan);
+                let normal_color = self
+                    .config
+                    .get_style(Mode::Home, "normal")
+                    .and_then(|s| s.fg)
+                    .unwrap_or(Color::White);
+
                 let mut command_spans = vec![
                     Span::styled(
                         prompt,
                         Style::default()
-                            .fg(DraculaTheme::CYAN)
+                            .fg(prompt_color)
                             .add_modifier(Modifier::BOLD),
                     ),
                     Span::styled(
                         &entry.command,
                         Style::default()
-                            .fg(DraculaTheme::FOREGROUND)
+                            .fg(normal_color)
                             .add_modifier(Modifier::ITALIC),
                     ),
                 ];
@@ -256,7 +264,7 @@ impl Component for UnifiedView {
             let scrollbar = Scrollbar::default()
                 .orientation(ScrollbarOrientation::VerticalRight)
                 .thumb_symbol("█")
-                .thumb_style(Style::default().fg(DraculaTheme::COMMENT));
+                .thumb_style(Style::default().fg(Color::Gray));
 
             frame.render_stateful_widget(
                 scrollbar,

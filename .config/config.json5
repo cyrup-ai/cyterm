@@ -55,14 +55,24 @@
       "error_fg": "red bold",
       "title_fg": "green bold",
       "status_bar_fg": "black",
-      "status_bar_bg": "blue"
+      "status_bar_bg": "blue",
+      "keyword_fg": "magenta bold",
+      "variable_fg": "yellow",
+      "option_fg": "cyan",
+      "string_fg": "yellow",
+      "input_bg": "black",
+      "cursor_bg": "white"
     },
     "Jobs": {
       "normal": "white",
       "selected_fg": "yellow bold",
       "title_fg": "green bold",
       "status_bar_fg": "black",
-      "status_bar_bg": "cyan"
+      "status_bar_bg": "cyan",
+      "job_running_fg": "yellow",
+      "job_completed_fg": "green",
+      "job_failed_fg": "red bold",
+      "job_cancelled_fg": "gray"
     }
   }
 }

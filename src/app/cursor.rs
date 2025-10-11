@@ -47,9 +47,4 @@ impl CursorEditor {
         self.text.clear();
         self.position = 0;
     }
-
-    pub fn replace_text(&mut self, new_text: &str) {
-        self.text = new_text.to_string();
-        self.position = self.text.len();
-    }
 }

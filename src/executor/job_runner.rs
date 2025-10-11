@@ -10,7 +10,6 @@ use std::{
 };
 use tokio::sync::{mpsc, Mutex, RwLock};
 use tracing::{debug, error, info, warn};
-use vt100::Screen;
 
 use crate::executor::terminal::{TermSize, Terminal as CyTerminal};
 use crate::message::CommandOutput;

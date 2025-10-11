@@ -49,7 +49,7 @@ pub enum Action {
     JobsMode,
     ToggleView,
     ToggleTab, // ADDED
-    SwitchView { tab: usize, unified: bool },
+    SwitchView { unified: bool },
 
     // History management
     ClearHistory,

@@ -1,5 +1,5 @@
 use super::Component;
-use crate::{action::Action, config::Config, ui::theme::DraculaTheme};
+use crate::{action::Action, app::types::Mode, config::Config};
 use color_eyre::Result;
 use ratatui::{prelude::*, widgets::*};
 
@@ -24,10 +24,6 @@ impl HelpView {
 
     pub fn toggle(&mut self) {
         self.visible = !self.visible;
-    }
-
-    pub fn is_visible(&self) -> bool {
-        self.visible
     }
 }
 
@@ -63,12 +59,16 @@ impl Component for HelpView {
 
         let paragraph = Paragraph::new(help_text.join("\n"))
             .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .title("Help")
-                    .style(Style::default().bg(DraculaTheme::BACKGROUND)),
+                Block::default().borders(Borders::ALL).title("Help").style(
+                    self.config
+                        .get_style_or(Mode::Home, "normal", Style::default()),
+                ),
             )
-            .style(Style::default().fg(DraculaTheme::FOREGROUND));
+            .style(self.config.get_style_or(
+                Mode::Home,
+                "normal",
+                Style::default().fg(Color::White),
+            ));
 
         // Center the help view
         let popup_area = centered_rect(60, 60, area);

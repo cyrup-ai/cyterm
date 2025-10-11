@@ -21,11 +21,6 @@ impl JobStatus {
     pub fn is_running(&self) -> bool {
         matches!(self, JobStatus::Running)
     }
-
-    /// Whether the job has completed (successfully or not)
-    pub fn is_complete(&self) -> bool {
-        !self.is_running()
-    }
 }
 
 impl std::fmt::Display for JobStatus {

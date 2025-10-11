@@ -1,5 +1,4 @@
 use crate::app::types::HistoryEntry;
-use crate::highlighting;
 
 /// Process built-in slash commands
 pub fn process_slash_command(
@@ -10,24 +9,15 @@ pub fn process_slash_command(
     match command {
         "/jobs" | ":j" => {
             // Switch to jobs view
-            CommandResult::SwitchView {
-                tab: 0,
-                unified: false,
-            }
+            CommandResult::SwitchView { unified: false }
         }
         "/logs" | ":l" => {
             // Switch to logs view
-            CommandResult::SwitchView {
-                tab: 1,
-                unified: false,
-            }
+            CommandResult::SwitchView { unified: false }
         }
         "/repl" | ":r" => {
             // Switch to REPL view
-            CommandResult::SwitchView {
-                tab: 0,
-                unified: true,
-            }
+            CommandResult::SwitchView { unified: true }
         }
         "/help" | ":h" => {
             // Create a help entry
@@ -78,39 +68,6 @@ Navigation:
     }
 }
 
-/// Add an entry to the command history
-pub fn add_entry(
-    entries: &mut Vec<HistoryEntry>,
-    command: String,
-    output: String,
-    status: String,
-    screen: Option<vt100::Screen>,
-) {
-    // Extract language from command for syntax highlighting
-    let cmd_parts: Vec<&str> = command.split_whitespace().collect();
-    let lang = if cmd_parts.len() > 1 {
-        // Try to detect language from command output
-        if cmd_parts[0] == "cat" || cmd_parts[0] == "less" || cmd_parts[0] == "more" {
-            highlighting::get_syntax_for_file(cmd_parts[1])
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
-    // Apply syntax highlighting if a language was detected
-    let highlighted = highlighting::highlight_text(&output, lang);
-
-    entries.push(HistoryEntry {
-        command,
-        output,
-        status,
-        highlighted_output: highlighted,
-        screen,
-    });
-}
-
 /// Results of command processing
 pub enum CommandResult {
     /// Command was handled internally
@@ -118,7 +75,7 @@ pub enum CommandResult {
     /// Command should be passed to the shell
     NotHandled,
     /// Switch to a different view
-    SwitchView { tab: usize, unified: bool },
+    SwitchView { unified: bool },
     /// Quit the application
     Quit,
 }

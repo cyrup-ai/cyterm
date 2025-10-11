@@ -1,8 +1,6 @@
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::text::Span;
 use std::time::{Duration, Instant};
-
-use super::DraculaTheme;
 
 /// A simple throbber (spinner) widget for indicating ongoing processes
 pub struct Throbber {
@@ -21,7 +19,7 @@ impl Throbber {
             current_frame: 0,
             interval: Duration::from_millis(100),
             last_update: Instant::now(),
-            style: Style::default().fg(DraculaTheme::YELLOW),
+            style: Style::default().fg(Color::Yellow),
         }
     }
 

@@ -9,10 +9,7 @@ use crate::{
     app::types::Mode,
     config::Config,
     executor::{JobInfo, JobStatus},
-    ui::{
-        pseudo_terminal::PseudoTerminal, theme::DraculaTheme, throbber::Throbber,
-        util::rounded_border_set,
-    },
+    ui::{pseudo_terminal::PseudoTerminal, throbber::Throbber, util::rounded_border_set},
 };
 
 pub struct JobView {
@@ -58,10 +55,6 @@ impl JobView {
         }
         self.job_order.push(id.clone());
         self.jobs.insert(id, job);
-    }
-
-    pub fn update_job(&mut self, id: &str, job: JobInfo) {
-        self.jobs.insert(id.to_string(), job);
     }
 
     fn select_next_job(&mut self) {
@@ -152,17 +145,17 @@ impl Component for JobView {
                             .fg(ratatui::style::Color::Rgb(28, 28, 28))
                             .add_modifier(Modifier::DIM),
                     )
-                    .style(Style::default().bg(DraculaTheme::BACKGROUND)),
+                    .style(Style::default().bg(Color::Black)),
             )
             .select(self.selected_tab)
             .style(
                 Style::default()
-                    .fg(DraculaTheme::FOREGROUND)
+                    .fg(Color::White)
                     .add_modifier(Modifier::DIM),
             )
             .highlight_style(
                 Style::default()
-                    .fg(DraculaTheme::PINK)
+                    .fg(Color::Magenta)
                     .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
             )
             .divider(symbols::line::VERTICAL);
@@ -186,15 +179,15 @@ impl JobView {
         let running_style = self
             .config
             .get_style(Mode::Jobs, "job_running_fg")
-            .unwrap_or_else(|| Style::default().fg(DraculaTheme::YELLOW));
+            .unwrap_or_else(|| Style::default().fg(Color::Yellow));
         let completed_style = self
             .config
             .get_style(Mode::Jobs, "job_completed_fg")
-            .unwrap_or_else(|| Style::default().fg(DraculaTheme::GREEN));
+            .unwrap_or_else(|| Style::default().fg(Color::Green));
         let failed_style = self
             .config
             .get_style(Mode::Jobs, "job_failed_fg")
-            .unwrap_or_else(|| Style::default().fg(DraculaTheme::RED));
+            .unwrap_or_else(|| Style::default().fg(Color::Red));
         let cancelled_style = self
             .config
             .get_style(Mode::Jobs, "job_cancelled_fg")
@@ -205,9 +198,13 @@ impl JobView {
             .borders(Borders::ALL)
             .border_set(rounded_border)
             .border_style(Style::default().fg(ratatui::style::Color::Rgb(28, 28, 28)))
-            .style(Style::default().bg(DraculaTheme::BACKGROUND))
+            .style(Style::default().bg(Color::Black))
             .title("Job History")
-            .title_style(Style::default().fg(DraculaTheme::CYAN));
+            .title_style(self.config.get_style_or(
+                Mode::Jobs,
+                "title_fg",
+                Style::default().fg(Color::Cyan),
+            ));
         let inner_area = content_block.inner(area);
         frame.render_widget(content_block, area);
 
@@ -238,7 +235,7 @@ impl JobView {
                     let style = if is_selected {
                         status_style
                             .add_modifier(Modifier::BOLD)
-                            .bg(DraculaTheme::CURRENT_LINE)
+                            .bg(Color::Rgb(68, 71, 90))
                     } else {
                         status_style
                     };
@@ -263,14 +260,14 @@ impl JobView {
 
             let list = List::new(items).highlight_style(
                 Style::default()
-                    .bg(DraculaTheme::CURRENT_LINE)
+                    .bg(Color::Rgb(68, 71, 90))
                     .add_modifier(Modifier::BOLD),
             );
 
             frame.render_widget(list, inner_area);
         } else {
             let msg = Paragraph::new("No jobs yet. Enter a command to start.")
-                .style(Style::default().fg(DraculaTheme::COMMENT))
+                .style(Style::default().fg(Color::Gray))
                 .alignment(Alignment::Center);
             frame.render_widget(msg, inner_area);
         }
@@ -284,9 +281,13 @@ impl JobView {
             .borders(Borders::ALL)
             .border_set(rounded_border)
             .border_style(Style::default().fg(ratatui::style::Color::Rgb(28, 28, 28)))
-            .style(Style::default().bg(DraculaTheme::BACKGROUND))
+            .style(Style::default().bg(Color::Black))
             .title("Job Output")
-            .title_style(Style::default().fg(DraculaTheme::CYAN));
+            .title_style(self.config.get_style_or(
+                Mode::Jobs,
+                "title_fg",
+                Style::default().fg(Color::Cyan),
+            ));
         let inner_area = content_block.inner(area);
         frame.render_widget(content_block, area);
 
@@ -303,14 +304,14 @@ impl JobView {
                     frame.render_widget(para, inner_area);
                 } else {
                     let msg = Paragraph::new("No output yet...")
-                        .style(Style::default().fg(DraculaTheme::COMMENT))
+                        .style(Style::default().fg(Color::Gray))
                         .alignment(Alignment::Center);
                     frame.render_widget(msg, inner_area);
                 }
             }
         } else {
             let msg = Paragraph::new("Select a job to view its output")
-                .style(Style::default().fg(DraculaTheme::COMMENT))
+                .style(Style::default().fg(Color::Gray))
                 .alignment(Alignment::Center);
             frame.render_widget(msg, inner_area);
         }

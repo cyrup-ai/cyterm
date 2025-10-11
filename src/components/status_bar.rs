@@ -1,5 +1,5 @@
 use super::Component;
-use crate::{action::Action, config::Config, ui::theme::DraculaTheme};
+use crate::{app::types::Mode, config::Config};
 use color_eyre::Result;
 use ratatui::{prelude::*, widgets::*};
 
@@ -29,11 +29,11 @@ impl Component for StatusBar {
 
     fn draw(&mut self, frame: &mut Frame, area: Rect) -> Result<()> {
         let status = Paragraph::new("CyTerm v0.1.0 | Press Ctrl+Q to quit")
-            .style(
-                Style::default()
-                    .bg(DraculaTheme::CURRENT_LINE)
-                    .fg(DraculaTheme::FOREGROUND),
-            )
+            .style(self.config.get_style_or(
+                Mode::Command,
+                "status_bar_fg",
+                Style::default().fg(Color::Black).bg(Color::Blue),
+            ))
             .alignment(Alignment::Center);
         frame.render_widget(status, area);
         Ok(())

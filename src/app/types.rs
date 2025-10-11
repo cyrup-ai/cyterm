@@ -1,4 +1,5 @@
 use ratatui::style::Style;
+use serde::{Deserialize, Serialize};
 use vt100::Screen;
 
 // Re-export executor types
@@ -27,13 +28,10 @@ impl Clone for HistoryEntry {
 }
 
 /// Component mode for UI styling
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Default, Debug, Copy, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Mode {
-    /// Normal mode
-    Normal,
-    /// Insert mode
-    Insert,
     /// Home view mode
+    #[default]
     Home,
     /// Command entry mode
     Command,
@@ -41,8 +39,48 @@ pub enum Mode {
     Jobs,
 }
 
-impl Default for Mode {
+/// Completions for the command prompt with cycling support
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Completions {
+    pub items: Vec<String>,
+    pub selected: usize,
+}
+
+impl Default for Completions {
     fn default() -> Self {
-        Self::Normal
+        Self {
+            items: Vec::new(),
+            selected: 0,
+        }
+    }
+}
+
+impl Completions {
+    /// Check if there are any completion items
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Get the currently selected completion
+    pub fn current(&self) -> Option<&String> {
+        self.items.get(self.selected)
+    }
+
+    /// Move to the next completion (cycles back to start)
+    pub fn next(&mut self) {
+        if !self.items.is_empty() {
+            self.selected = (self.selected + 1) % self.items.len();
+        }
+    }
+
+    /// Move to the previous completion (cycles to end)
+    pub fn prev(&mut self) {
+        if !self.items.is_empty() {
+            self.selected = if self.selected == 0 {
+                self.items.len() - 1
+            } else {
+                self.selected - 1
+            };
+        }
     }
 }

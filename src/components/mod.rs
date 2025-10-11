@@ -1,9 +1,5 @@
 use color_eyre::Result;
-use crossterm::event::{KeyEvent, MouseEvent};
-use ratatui::{
-    layout::{Rect, Size},
-    Frame,
-};
+use ratatui::{layout::Rect, Frame};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{action::Action, config::Config};
@@ -55,48 +51,6 @@ pub trait Component {
         Ok(())
     }
 
-    /// Initialize the component with a specified area if necessary.
-    ///
-    /// # Arguments
-    ///
-    /// * `area` - Rectangular area to initialize the component within.
-    ///
-    /// # Returns
-    ///
-    /// * `Result<()>` - An Ok result or an error.
-    fn init(&mut self, area: Size) -> Result<()> {
-        let _ = area;
-        Ok(())
-    }
-
-    /// Handle key events and produce actions if necessary.
-    ///
-    /// # Arguments
-    ///
-    /// * `key` - A key event to be processed.
-    ///
-    /// # Returns
-    ///
-    /// * `Result<Option<Action>>` - An action to be processed or none.
-    fn handle_key_event(&mut self, key: KeyEvent) -> Result<Option<Action>> {
-        let _ = key;
-        Ok(None)
-    }
-
-    /// Handle mouse events and produce actions if necessary.
-    ///
-    /// # Arguments
-    ///
-    /// * `mouse` - A mouse event to be processed.
-    ///
-    /// # Returns
-    ///
-    /// * `Result<Option<Action>>` - An action to be processed or none.
-    fn handle_mouse_event(&mut self, mouse: MouseEvent) -> Result<Option<Action>> {
-        let _ = mouse;
-        Ok(None)
-    }
-
     /// Update the state of the component based on a received action.
     ///
     /// # Arguments
@@ -135,6 +89,5 @@ pub mod command_prompt;
 pub mod fps;
 pub mod help_view;
 pub mod job_view;
-pub mod output_view;
 pub mod status_bar;
 pub mod unified_view;

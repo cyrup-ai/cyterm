@@ -5,9 +5,9 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::Component;
 use crate::{
     action::Action,
-    app::cursor::CursorEditor,
+    app::{cursor::CursorEditor, types::Mode},
     config::Config,
-    ui::{theme::DraculaTheme, util::calculate_cursor_position},
+    ui::util::calculate_cursor_position,
 };
 
 pub struct CommandPrompt {
@@ -41,14 +41,6 @@ impl CommandPrompt {
         self.cursor_editor.clear();
     }
 
-    pub fn get_cursor_editor(&self) -> &CursorEditor {
-        &self.cursor_editor
-    }
-
-    pub fn get_cursor_editor_mut(&mut self) -> &mut CursorEditor {
-        &mut self.cursor_editor
-    }
-
     /// Create styled input lines with syntax highlighting
     ///
     /// Processes multi-line input, applying the prompt to the first line and
@@ -61,9 +53,13 @@ impl CommandPrompt {
         if let Some(first_line) = input_lines.first() {
             let prompt_span = Span::styled(
                 self.prompt.clone(),
-                Style::default()
-                    .fg(DraculaTheme::CYAN)
-                    .add_modifier(Modifier::BOLD),
+                self.config.get_style_or(
+                    Mode::Command,
+                    "prompt_fg",
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ),
             );
 
             let highlighted_command = crate::highlighting::highlight_shell_command(first_line);
@@ -76,17 +72,20 @@ impl CommandPrompt {
         } else {
             styled_lines.push(Line::from(vec![Span::styled(
                 self.prompt.clone(),
-                Style::default()
-                    .fg(DraculaTheme::CYAN)
-                    .add_modifier(Modifier::BOLD),
+                self.config.get_style_or(
+                    Mode::Command,
+                    "prompt_fg",
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ),
             )]));
         }
 
         // Subsequent lines get indentation matching the prompt width
         let indent = " ".repeat(self.prompt.chars().count());
         for line in input_lines.iter().skip(1) {
-            let indent_span =
-                Span::styled(indent.clone(), Style::default().fg(DraculaTheme::COMMENT));
+            let indent_span = Span::styled(indent.clone(), Style::default().fg(Color::Gray));
 
             let highlighted_line = crate::highlighting::highlight_shell_command(line);
             let mut spans = vec![indent_span];
@@ -108,7 +107,11 @@ impl CommandPrompt {
         use crate::ui::util::rounded_border_set;
 
         let border_color = Color::Rgb(28, 28, 28);
-        let input_bg = DraculaTheme::BACKGROUND;
+        let input_bg = self
+            .config
+            .get_style_or(Mode::Command, "input_bg", Style::default().bg(Color::Reset))
+            .bg
+            .unwrap_or(Color::Reset);
         let border_set = rounded_border_set();
 
         let mut block = Block::default()
@@ -124,24 +127,20 @@ impl CommandPrompt {
         if !completions.is_empty() {
             let mut hint_spans = vec![Span::styled(
                 "Tab to complete: ",
-                Style::default()
-                    .fg(DraculaTheme::COMMENT)
-                    .add_modifier(Modifier::DIM),
+                Style::default().fg(Color::Gray).add_modifier(Modifier::DIM),
             )];
 
             hint_spans.push(Span::styled(
                 completions[0].clone(),
                 Style::default()
-                    .fg(DraculaTheme::PURPLE)
+                    .fg(Color::Magenta)
                     .add_modifier(Modifier::ITALIC),
             ));
 
             if completions.len() > 1 {
                 hint_spans.push(Span::styled(
                     format!(" (+{} more)", completions.len() - 1),
-                    Style::default()
-                        .fg(DraculaTheme::COMMENT)
-                        .add_modifier(Modifier::DIM),
+                    Style::default().fg(Color::Gray).add_modifier(Modifier::DIM),
                 ));
             }
 
@@ -163,34 +162,6 @@ impl Component for CommandPrompt {
     fn register_config_handler(&mut self, config: Config) -> Result<()> {
         self.config = config;
         Ok(())
-    }
-
-    fn handle_key_event(&mut self, key: crossterm::event::KeyEvent) -> Result<Option<Action>> {
-        use crossterm::event::KeyCode;
-
-        match key.code {
-            KeyCode::Char(c) => {
-                self.cursor_editor.insert_char(c);
-                Ok(None)
-            }
-            KeyCode::Backspace => {
-                self.cursor_editor.backspace();
-                Ok(None)
-            }
-            KeyCode::Delete => {
-                self.cursor_editor.delete_char();
-                Ok(None)
-            }
-            KeyCode::Left => {
-                self.cursor_editor.move_left();
-                Ok(None)
-            }
-            KeyCode::Right => {
-                self.cursor_editor.move_right();
-                Ok(None)
-            }
-            _ => Ok(None),
-        }
     }
 
     fn update(&mut self, action: Action) -> Result<Option<Action>> {
@@ -245,9 +216,15 @@ impl Component for CommandPrompt {
         // Use empty completions for now (will be populated by App later if needed)
         let block = self.create_command_block(&[]);
 
+        let input_bg = self
+            .config
+            .get_style_or(Mode::Command, "input_bg", Style::default().bg(Color::Reset))
+            .bg
+            .unwrap_or(Color::Reset);
+
         let input = Paragraph::new(styled_lines)
             .block(block)
-            .style(Style::default().bg(DraculaTheme::BACKGROUND));
+            .style(Style::default().bg(input_bg));
 
         frame.render_widget(input, area);
 

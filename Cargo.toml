@@ -6,6 +6,10 @@ authors = ["David Maple <david@parallm.com>"]
 description = "Terminal multiplexer optimized for command running"
 
 # Configure both bin and lib targets
+[lib]
+name = "cyrun"
+path = "src/lib.rs"
+
 [[bin]]
 name = "cyrun"
 path = "src/main.rs"
@@ -49,3 +53,6 @@ bytes = "1.10.1"
 [build-dependencies]
 anyhow = "1.0.98"
 vergen-gix = { version = "1.0.9", features = ["build", "cargo"] }
+
+[dev-dependencies]
+pretty_assertions = "1.4.1"

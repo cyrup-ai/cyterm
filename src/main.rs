@@ -8,6 +8,7 @@ mod highlighting;
 mod logging;
 mod message;
 mod tui;
+mod types;
 mod ui;
 
 use app::App;
@@ -19,7 +20,6 @@ use crossterm::{
     terminal::{disable_raw_mode, LeaveAlternateScreen},
 };
 use std::{io, panic};
-
 
 // Setup the eyre error handling library with proper terminal cleanup
 fn setup() -> color_eyre::Result<()> {
@@ -50,7 +50,11 @@ async fn main() -> color_eyre::Result<()> {
     logging::init(&cli)?;
 
     // Log startup
-    tracing::info!("Starting {} v{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+    tracing::info!(
+        "Starting {} v{}",
+        env!("CARGO_PKG_NAME"),
+        env!("CARGO_PKG_VERSION")
+    );
     tracing::debug!("CLI args: {:?}", cli);
 
     // Load configuration from file (with embedded defaults as fallback)

@@ -1,4 +1,4 @@
-use crate::executor::job::JobInfo;
+use crate::types::{JobInfo, JobStatus};
 use bytes::Bytes;
 use portable_pty::CommandBuilder;
 use std::fs;

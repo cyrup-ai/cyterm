@@ -6,9 +6,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::Component;
 use crate::{
     action::Action,
-    app::types::Mode,
     config::Config,
-    executor::{JobInfo, JobStatus},
+    types::{JobInfo, JobStatus, Mode},
     ui::{pseudo_terminal::PseudoTerminal, throbber::Throbber, util::rounded_border_set},
 };
 

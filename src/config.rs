@@ -6,10 +6,10 @@ use derive_deref::{Deref, DerefMut};
 use directories::ProjectDirs;
 use lazy_static::lazy_static;
 use ratatui::style::{Color, Modifier, Style};
-use serde::{de::Deserializer, Deserialize};
+use serde::{de::Deserializer, Deserialize, Serialize};
 use tracing::error;
 
-use crate::{action::Action, app::types::Mode};
+use crate::{action::Action, types::Mode};
 
 const CONFIG: &str = include_str!("../.config/config.json5");
 
@@ -19,6 +19,35 @@ pub struct Config {
     pub keybindings: KeyBindings,
     #[serde(default)]
     pub styles: Styles,
+    #[serde(default)]
+    pub completion: CompletionConfig,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CompletionConfig {
+    /// Completion profile: "default", "minimal", "docker", "git", "rust", "python", "custom"
+    #[serde(default = "default_completion_profile")]
+    pub profile: String,
+
+    /// Custom command set (only used when profile = "custom")
+    #[serde(default)]
+    pub custom_commands: Vec<String>,
+
+    /// Additional commands to add to any profile
+    #[serde(default)]
+    pub additional_commands: Vec<String>,
+
+    /// Additional keywords to add to any profile
+    #[serde(default)]
+    pub additional_keywords: Vec<String>,
+
+    /// Custom filesystem base path (optional)
+    #[serde(default)]
+    pub filesystem_base_path: Option<String>,
+}
+
+fn default_completion_profile() -> String {
+    "default".to_string()
 }
 
 lazy_static! {
@@ -164,7 +193,7 @@ impl<'de> Deserialize<'de> for KeyBindings {
     }
 }
 
-fn parse_key_event(raw: &str) -> Result<KeyEvent, String> {
+pub fn parse_key_event(raw: &str) -> Result<KeyEvent, String> {
     let raw_lower = raw.to_ascii_lowercase();
     let (remaining, modifiers) = extract_modifiers(&raw_lower);
     parse_key_code_with_modifiers(remaining, modifiers)
@@ -314,7 +343,7 @@ pub fn parse_style(line: &str) -> Style {
     style
 }
 
-fn process_color_string(color_str: &str) -> (String, Modifier) {
+pub fn process_color_string(color_str: &str) -> (String, Modifier) {
     let color = color_str
         .replace("grey", "gray")
         .replace("bright ", "")
@@ -336,7 +365,7 @@ fn process_color_string(color_str: &str) -> (String, Modifier) {
     (color, modifiers)
 }
 
-fn parse_color(s: &str) -> Option<Color> {
+pub fn parse_color(s: &str) -> Option<Color> {
     let s = s.trim_start();
     let s = s.trim_end();
     if s.contains("bright color") {
@@ -398,196 +427,5 @@ fn parse_color(s: &str) -> Option<Color> {
         Some(Color::Indexed(7))
     } else {
         None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use pretty_assertions::assert_eq;
-
-    use super::*;
-
-    fn key_event_to_string(event: &KeyEvent) -> String {
-        let mut parts = Vec::new();
-
-        if event.modifiers.contains(KeyModifiers::CONTROL) {
-            parts.push("ctrl");
-        }
-        if event.modifiers.contains(KeyModifiers::ALT) {
-            parts.push("alt");
-        }
-        if event.modifiers.contains(KeyModifiers::SHIFT) {
-            parts.push("shift");
-        }
-
-        let key = match event.code {
-            KeyCode::Char(c) => c.to_string(),
-            KeyCode::Enter => "enter".to_string(),
-            KeyCode::Esc => "esc".to_string(),
-            KeyCode::Up => "up".to_string(),
-            KeyCode::Down => "down".to_string(),
-            KeyCode::Left => "left".to_string(),
-            KeyCode::Right => "right".to_string(),
-            KeyCode::Tab => "tab".to_string(),
-            KeyCode::BackTab => "backtab".to_string(),
-            KeyCode::Backspace => "backspace".to_string(),
-            KeyCode::Delete => "delete".to_string(),
-            KeyCode::Home => "home".to_string(),
-            KeyCode::End => "end".to_string(),
-            KeyCode::PageUp => "pageup".to_string(),
-            KeyCode::PageDown => "pagedown".to_string(),
-            KeyCode::Insert => "insert".to_string(),
-            KeyCode::F(n) => format!("f{}", n),
-            _ => "unknown".to_string(),
-        };
-
-        if parts.is_empty() {
-            key
-        } else {
-            format!("{}-{}", parts.join("-"), key)
-        }
-    }
-
-    #[test]
-    fn test_parse_style_default() {
-        let style = parse_style("");
-        assert_eq!(style, Style::default());
-    }
-
-    #[test]
-    fn test_parse_style_foreground() {
-        let style = parse_style("red");
-        assert_eq!(style.fg, Some(Color::Indexed(1)));
-    }
-
-    #[test]
-    fn test_parse_style_background() {
-        let style = parse_style("on blue");
-        assert_eq!(style.bg, Some(Color::Indexed(4)));
-    }
-
-    #[test]
-    fn test_parse_style_modifiers() {
-        let style = parse_style("underline red on blue");
-        assert_eq!(style.fg, Some(Color::Indexed(1)));
-        assert_eq!(style.bg, Some(Color::Indexed(4)));
-    }
-
-    #[test]
-    fn test_process_color_string() {
-        let (color, modifiers) = process_color_string("underline bold inverse gray");
-        assert_eq!(color, "gray");
-        assert!(modifiers.contains(Modifier::UNDERLINED));
-        assert!(modifiers.contains(Modifier::BOLD));
-        assert!(modifiers.contains(Modifier::REVERSED));
-    }
-
-    #[test]
-    fn test_parse_color_rgb() {
-        let color = parse_color("rgb123");
-        let expected = 16 + 36 + 2 * 6 + 3;
-        assert_eq!(color, Some(Color::Indexed(expected)));
-    }
-
-    #[test]
-    fn test_parse_color_unknown() {
-        let color = parse_color("unknown");
-        assert_eq!(color, None);
-    }
-
-    #[test]
-    fn test_config() -> Result<()> {
-        let c = Config::new()?;
-        assert_eq!(
-            c.keybindings
-                .get(&Mode::Home)
-                .unwrap()
-                .get(&parse_key_sequence("<q>").unwrap_or_default())
-                .unwrap(),
-            &Action::Quit
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn test_simple_keys() {
-        assert_eq!(
-            parse_key_event("a").unwrap(),
-            KeyEvent::new(KeyCode::Char('a'), KeyModifiers::empty())
-        );
-
-        assert_eq!(
-            parse_key_event("enter").unwrap(),
-            KeyEvent::new(KeyCode::Enter, KeyModifiers::empty())
-        );
-
-        assert_eq!(
-            parse_key_event("esc").unwrap(),
-            KeyEvent::new(KeyCode::Esc, KeyModifiers::empty())
-        );
-    }
-
-    #[test]
-    fn test_with_modifiers() {
-        assert_eq!(
-            parse_key_event("ctrl-a").unwrap(),
-            KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL)
-        );
-
-        assert_eq!(
-            parse_key_event("alt-enter").unwrap(),
-            KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)
-        );
-
-        assert_eq!(
-            parse_key_event("shift-esc").unwrap(),
-            KeyEvent::new(KeyCode::Esc, KeyModifiers::SHIFT)
-        );
-    }
-
-    #[test]
-    fn test_multiple_modifiers() {
-        assert_eq!(
-            parse_key_event("ctrl-alt-a").unwrap(),
-            KeyEvent::new(
-                KeyCode::Char('a'),
-                KeyModifiers::CONTROL | KeyModifiers::ALT
-            )
-        );
-
-        assert_eq!(
-            parse_key_event("ctrl-shift-enter").unwrap(),
-            KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL | KeyModifiers::SHIFT)
-        );
-    }
-
-    #[test]
-    fn test_reverse_multiple_modifiers() {
-        assert_eq!(
-            key_event_to_string(&KeyEvent::new(
-                KeyCode::Char('a'),
-                KeyModifiers::CONTROL | KeyModifiers::ALT
-            )),
-            "ctrl-alt-a".to_string()
-        );
-    }
-
-    #[test]
-    fn test_invalid_keys() {
-        assert!(parse_key_event("invalid-key").is_err());
-        assert!(parse_key_event("ctrl-invalid-key").is_err());
-    }
-
-    #[test]
-    fn test_case_insensitivity() {
-        assert_eq!(
-            parse_key_event("CTRL-a").unwrap(),
-            KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL)
-        );
-
-        assert_eq!(
-            parse_key_event("AlT-eNtEr").unwrap(),
-            KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)
-        );
     }
 }

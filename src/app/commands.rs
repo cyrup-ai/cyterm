@@ -1,4 +1,4 @@
-use crate::app::types::HistoryEntry;
+use crate::types::HistoryEntry;
 
 /// Process built-in slash commands
 pub fn process_slash_command(

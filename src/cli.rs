@@ -4,7 +4,7 @@ use clap::Parser;
 #[command(author, version, about, long_about = None)]
 pub struct Cli {
     /// Increase logging verbosity
-    /// 
+    ///
     /// Use multiple times for more verbosity:
     /// -v: DEBUG level
     /// -vv: TRACE level
@@ -12,7 +12,7 @@ pub struct Cli {
     pub verbose: u8,
 
     /// Decrease logging verbosity
-    /// 
+    ///
     /// Use multiple times for less verbosity:
     /// -q: WARN level only
     /// -qq: ERROR level only

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use super::types::Completions;
+use crate::types::Completions;
 
 /// Trait for pluggable completion strategies
 pub trait CompletionProvider {
@@ -94,6 +94,175 @@ impl BasicCompletionProvider {
     /// Add a custom keyword to the completion provider
     pub fn add_keyword(&mut self, keyword: String) {
         self.keywords.insert(keyword);
+    }
+
+    /// Create provider from a profile name
+    pub fn from_profile(profile: &str) -> Self {
+        match profile {
+            "minimal" => Self::minimal_profile(),
+            "docker" => Self::docker_profile(),
+            "git" => Self::git_profile(),
+            "rust" => Self::rust_profile(),
+            "python" => Self::python_profile(),
+            "default" | _ => Self::default(),
+        }
+    }
+
+    /// Minimal profile - only cyterm internal commands
+    fn minimal_profile() -> Self {
+        let mut commands = HashSet::new();
+
+        // Cyterm internal commands only
+        commands.insert("/jobs".to_string());
+        commands.insert("/logs".to_string());
+        commands.insert("/repl".to_string());
+        commands.insert("/help".to_string());
+        commands.insert("/clear".to_string());
+        commands.insert("/quit".to_string());
+        commands.insert(":j".to_string());
+        commands.insert(":l".to_string());
+        commands.insert(":r".to_string());
+        commands.insert(":h".to_string());
+        commands.insert(":c".to_string());
+        commands.insert(":q".to_string());
+
+        Self {
+            commands,
+            keywords: HashSet::new(),
+        }
+    }
+
+    /// Docker profile - container and orchestration tools
+    fn docker_profile() -> Self {
+        let mut provider = Self::minimal_profile();
+
+        // Docker ecosystem commands
+        let docker_commands = [
+            "docker",
+            "docker-compose",
+            "kubectl",
+            "helm",
+            "k9s",
+            "podman",
+            "containerd",
+            "crictl",
+            "minikube",
+            "kind",
+        ];
+        for cmd in docker_commands {
+            provider.commands.insert(cmd.to_string());
+        }
+
+        // Docker subcommands and keywords
+        let docker_keywords = [
+            "run", "build", "push", "pull", "exec", "logs", "ps", "images", "volume", "network",
+            "compose", "up", "down", "start", "stop", "restart", "rm", "rmi", "inspect",
+        ];
+        for kw in docker_keywords {
+            provider.keywords.insert(kw.to_string());
+        }
+
+        provider
+    }
+
+    /// Git profile - version control tools
+    fn git_profile() -> Self {
+        let mut provider = Self::minimal_profile();
+
+        // Git ecosystem commands
+        let git_commands = ["git", "gh", "glab", "tig", "gitk", "diff", "lazygit"];
+        for cmd in git_commands {
+            provider.commands.insert(cmd.to_string());
+        }
+
+        // Git subcommands and keywords
+        let git_keywords = [
+            "commit",
+            "push",
+            "pull",
+            "branch",
+            "checkout",
+            "merge",
+            "rebase",
+            "stash",
+            "status",
+            "log",
+            "diff",
+            "add",
+            "reset",
+            "fetch",
+            "clone",
+            "init",
+            "remote",
+            "tag",
+            "cherry-pick",
+        ];
+        for kw in git_keywords {
+            provider.keywords.insert(kw.to_string());
+        }
+
+        provider
+    }
+
+    /// Rust profile - rust development tools and keywords
+    fn rust_profile() -> Self {
+        let mut provider = Self::minimal_profile();
+
+        // Rust toolchain commands
+        let rust_commands = [
+            "cargo",
+            "rustc",
+            "rustfmt",
+            "clippy",
+            "rustup",
+            "rustdoc",
+            "rust-analyzer",
+            "rustfix",
+        ];
+        for cmd in rust_commands {
+            provider.commands.insert(cmd.to_string());
+        }
+
+        // Rust keywords and common cargo subcommands
+        let rust_keywords = [
+            "fn", "let", "mut", "const", "static", "pub", "struct", "enum", "impl", "trait",
+            "match", "if", "else", "for", "while", "loop", "return", "use", "mod", "crate",
+            "async", "await", "type", "where", "self", "Self", "super",
+            // Cargo subcommands
+            "build", "run", "test", "check", "clean", "doc", "new", "init", "add", "remove",
+            "update", "publish",
+        ];
+        for kw in rust_keywords {
+            provider.keywords.insert(kw.to_string());
+        }
+
+        provider
+    }
+
+    /// Python profile - python development tools and keywords
+    fn python_profile() -> Self {
+        let mut provider = Self::minimal_profile();
+
+        // Python ecosystem commands
+        let python_commands = [
+            "python", "python3", "pip", "pip3", "pytest", "black", "mypy", "pylint", "flake8",
+            "poetry", "pipenv",
+        ];
+        for cmd in python_commands {
+            provider.commands.insert(cmd.to_string());
+        }
+
+        // Python keywords
+        let python_keywords = [
+            "def", "class", "import", "from", "return", "yield", "async", "await", "with", "as",
+            "if", "elif", "else", "for", "while", "try", "except", "finally", "lambda", "pass",
+            "break", "continue", "global", "nonlocal", "assert",
+        ];
+        for kw in python_keywords {
+            provider.keywords.insert(kw.to_string());
+        }
+
+        provider
     }
 }
 

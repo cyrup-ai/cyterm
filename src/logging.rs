@@ -20,19 +20,18 @@ pub fn init(cli: &Cli) -> Result<()> {
     let default_level = if cli.verbose > 0 {
         match cli.verbose {
             1 => tracing::Level::DEBUG,
-            _ => tracing::Level::TRACE,  // 2 or more -v flags
+            _ => tracing::Level::TRACE, // 2 or more -v flags
         }
     } else if cli.quiet > 0 {
         match cli.quiet {
             1 => tracing::Level::WARN,
-            _ => tracing::Level::ERROR,  // 2 or more -q flags
+            _ => tracing::Level::ERROR, // 2 or more -q flags
         }
     } else {
-        tracing::Level::INFO  // Default
+        tracing::Level::INFO // Default
     };
 
-    let env_filter = EnvFilter::builder()
-        .with_default_directive(default_level.into());
+    let env_filter = EnvFilter::builder().with_default_directive(default_level.into());
 
     // Environment variables can still override CLI
     // Priority: RUST_LOG > CYTERM_LOG_LEVEL > CLI flags

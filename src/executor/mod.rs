@@ -1,6 +1,6 @@
-pub mod job;
 pub mod job_runner;
 pub mod terminal;
 
-pub use job::{JobInfo, JobStatus};
+// Re-export types from types module for convenience
+pub use crate::types::{JobInfo, JobStatus};
 pub use job_runner::JobRunner;

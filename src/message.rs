@@ -1,4 +1,4 @@
-use crate::executor::JobInfo;
+use crate::types::JobInfo;
 
 /// Command output message - MUST match JobEvent structure
 #[derive(Clone, Debug)]

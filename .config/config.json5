@@ -74,5 +74,37 @@
       "job_failed_fg": "red bold",
       "job_cancelled_fg": "gray"
     }
+  },
+  "completion": {
+    // Completion profile: "default", "minimal", "docker", "git", "rust", "python", "custom"
+    // - "default": All cyterm commands + common shell commands + Rust keywords
+    // - "minimal": Only cyterm internal commands (/jobs, /logs, etc.)
+    // - "docker": Minimal + Docker ecosystem (docker, kubectl, helm, etc.)
+    // - "git": Minimal + Git ecosystem (git, gh, commit, push, etc.)
+    // - "rust": Minimal + Rust toolchain (cargo, rustc) + Rust keywords
+    // - "python": Minimal + Python tools (python, pip, pytest) + Python keywords
+    // - "custom": Use custom_commands list below
+    "profile": "default",
+    
+    // Custom command set (only used when profile = "custom")
+    // When profile is "custom", ONLY these commands will be available
+    "custom_commands": [
+      // "/jobs", "/logs", "/help", "ls", "cd", "docker", "kubectl"
+    ],
+    
+    // Additional commands to add to ANY profile (including default)
+    // Use this to extend a profile with project-specific commands
+    "additional_commands": [
+      // "make", "npm", "yarn", "terraform"
+    ],
+    
+    // Additional keywords to add to ANY profile
+    "additional_keywords": [
+      // "deploy", "release", "staging"
+    ],
+    
+    // Custom filesystem base path for file completion
+    // If not set, uses current working directory
+    // "filesystem_base_path": "/path/to/project"
   }
 }

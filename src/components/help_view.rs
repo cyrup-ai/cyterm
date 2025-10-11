@@ -1,5 +1,5 @@
 use super::Component;
-use crate::{action::Action, app::types::Mode, config::Config};
+use crate::{action::Action, config::Config, types::Mode};
 use color_eyre::Result;
 use ratatui::{prelude::*, widgets::*};
 

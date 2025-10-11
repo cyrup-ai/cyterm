@@ -1,18 +1,20 @@
 use crate::action::Action;
 use crate::components::Component;
 use crate::config::Config;
-use std::{collections::HashMap, time::Instant};
-use tracing::{debug, error, info, trace, warn};
+use std::{
+    collections::HashMap,
+    fs,
+    io::{Read, Write},
+    path::PathBuf,
+    time::Instant,
+};
 
 pub mod commands;
 pub mod completion;
 pub mod cursor;
-pub mod history;
-pub mod types;
 
+use crate::types::{CommandHistory, Completions, HistoryEntry, JobInfo, Mode};
 use commands::{process_slash_command, CommandResult};
-use history::CommandHistory;
-use types::{Completions, HistoryEntry, JobInfo, Mode};
 
 // Import completion provider types
 use completion::{
@@ -89,12 +91,35 @@ impl App {
         // Setup composite completion provider
         let mut composite_provider = CompositeCompletionProvider::new();
 
-        // Add command completion (internal commands, keywords)
-        let command_provider = BasicCompletionProvider::default();
+        // Add command completion based on configured profile
+        let mut command_provider = if config.completion.profile == "custom"
+            && !config.completion.custom_commands.is_empty()
+        {
+            // Use complete custom command set
+            BasicCompletionProvider::new(config.completion.custom_commands.clone())
+        } else {
+            // Use named profile (default, minimal, docker, git, rust, python)
+            BasicCompletionProvider::from_profile(&config.completion.profile)
+        };
+
+        // Add additional commands from config
+        for cmd in &config.completion.additional_commands {
+            command_provider.add_command(cmd.clone());
+        }
+
+        // Add additional keywords from config
+        for kw in &config.completion.additional_keywords {
+            command_provider.add_keyword(kw.clone());
+        }
+
         composite_provider.add_provider(Box::new(command_provider));
 
-        // Add file system completion
-        let file_provider = FileSystemCompletionProvider::default();
+        // Add file system completion with optional custom base path
+        let file_provider = if let Some(base_path) = &config.completion.filesystem_base_path {
+            FileSystemCompletionProvider::new(std::path::PathBuf::from(base_path))
+        } else {
+            FileSystemCompletionProvider::default()
+        };
         composite_provider.add_provider(Box::new(file_provider));
 
         let mut app = Self {
@@ -117,12 +142,44 @@ impl App {
         };
 
         // Try to load command history from file
-        if let Err(e) = app.command_history.load() {
+        if let Err(e) = app.load_history() {
             // Just ignore errors during load - might be first run
             tracing::info!("Could not load command history: {}", e);
         }
 
         app
+    }
+
+    /// Get the history file path
+    fn history_file_path() -> color_eyre::Result<PathBuf> {
+        let mut path = dirs_next::home_dir()
+            .ok_or_else(|| color_eyre::eyre::eyre!("Could not locate home directory"))?;
+        path.push(".cyrun_history");
+        Ok(path)
+    }
+
+    /// Load command history from file
+    pub fn load_history(&mut self) -> color_eyre::Result<()> {
+        let path = Self::history_file_path()?;
+
+        // If the file doesn't exist, that's ok
+        if !path.exists() {
+            return Ok(());
+        }
+
+        let mut file = fs::File::open(path)?;
+        let mut contents = String::new();
+        file.read_to_string(&mut contents)?;
+
+        // Parse the file - each line is a command
+        self.command_history.items = contents
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| line.to_string())
+            .take(self.command_history.max_size)
+            .collect();
+
+        Ok(())
     }
 
     /// Create app with custom tick/frame rates and initial command
@@ -156,7 +213,14 @@ impl App {
 
     /// Save command history to file
     pub fn save_history(&self) -> color_eyre::Result<()> {
-        self.command_history.save()
+        let path = Self::history_file_path()?;
+        let mut file = fs::File::create(path)?;
+
+        // Join commands with newlines and write to file
+        let history_str = self.command_history.items.join("\n");
+        file.write_all(history_str.as_bytes())?;
+
+        Ok(())
     }
 
     pub fn submit_command(&mut self) -> Option<String> {
@@ -353,6 +417,34 @@ impl App {
                             let new_input = completion.clone();
                             // Move to next for next Tab press (cycling)
                             self.current_completions.next();
+                            Some(new_input)
+                        } else {
+                            None
+                        }
+                    }
+                } else {
+                    None
+                }
+            }
+            Action::CommandCompleteReverse => {
+                if let Some(prompt) = self.get_component::<CommandPrompt>("command_prompt") {
+                    let input = prompt.get_input();
+
+                    // Generate completions if we don't have any yet
+                    if self.current_completions.is_empty() {
+                        self.current_completions =
+                            self.completion_provider.generate_completions(input);
+                    }
+
+                    // If still empty, nothing to complete
+                    if self.current_completions.is_empty() {
+                        None
+                    } else {
+                        // Get current completion and apply it
+                        if let Some(completion) = self.current_completions.current() {
+                            let new_input = completion.clone();
+                            // Move to PREVIOUS for next Shift+Tab press (backward cycling)
+                            self.current_completions.prev();
                             Some(new_input)
                         } else {
                             None
@@ -610,13 +702,15 @@ impl App {
 
             // Tab handling
             KeyCode::Tab => {
-                if key.modifiers.contains(KeyModifiers::SHIFT)
-                    || self.command_input().starts_with('/')
-                    || self.command_input().starts_with(':')
-                {
-                    Some(Action::CommandComplete)
+                let is_completing =
+                    self.command_input().starts_with('/') || self.command_input().starts_with(':');
+
+                if is_completing && key.modifiers.contains(KeyModifiers::SHIFT) {
+                    Some(Action::CommandCompleteReverse) // Shift+Tab cycles backward
+                } else if is_completing {
+                    Some(Action::CommandComplete) // Tab cycles forward
                 } else {
-                    Some(Action::ToggleTab)
+                    Some(Action::ToggleTab) // Not in completion mode
                 }
             }
 

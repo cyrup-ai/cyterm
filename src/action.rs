@@ -23,6 +23,7 @@ pub enum Action {
     HistoryPrev,
     HistoryNext,
     CommandComplete,
+    CommandCompleteReverse,
 
     // Cursor movement
     CursorLeft,

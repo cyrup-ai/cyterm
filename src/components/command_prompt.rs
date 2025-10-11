@@ -4,9 +4,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::Component;
 use crate::{
-    action::Action,
-    app::{cursor::CursorEditor, types::Mode},
-    config::Config,
+    action::Action, app::cursor::CursorEditor, config::Config, types::Mode,
     ui::util::calculate_cursor_position,
 };
 

@@ -630,7 +630,7 @@ dependencies = [
  "json5",
  "lazy_static",
  "libc 1.0.0-alpha.1",
- "lru",
+ "lru 0.16.3",
  "portable-pty",
  "pretty_assertions",
  "ratatui",
@@ -2481,6 +2481,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lru"
+version = "0.16.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1dc47f592c06f33f8e3aea9591776ec7c9f9e4124778ff8a3c3b87159f7e593"
+dependencies = [
+ "hashbrown 0.16.0",
+]
+
+[[package]]
 name = "mac_address"
 version = "1.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3083,7 +3092,7 @@ dependencies = [
  "indoc",
  "itertools 0.14.0",
  "kasuari",
- "lru",
+ "lru 0.14.0",
  "serde",
  "strum",
  "thiserror 2.0.17",
